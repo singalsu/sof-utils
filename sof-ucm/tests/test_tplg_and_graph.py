@@ -119,6 +119,49 @@ def select_local_graph_test_card(transport, cards: list):
     return None
 
 
+class TestTplgDetectWithoutLog(unittest.TestCase):
+    """Topology choice by kcontrol names when the kernel log is not readable."""
+
+    def test_best_match_beyond_first_files_is_found(self):
+        import base64
+        from types import SimpleNamespace
+        from unittest import mock
+
+        from sof_ucm import discovery
+
+        files = [f"/lib/firmware/intel/sof-ipc4-tplg/sof-x-{i:03d}.tplg" for i in range(100)]
+        live = {"A", "B", "C"}
+        ctls = {f: {"A"} for f in files}
+        ctls[files[80]] = {"A", "B", "C"}   # loaded topology, past any short cut
+
+        class FakeSsh(discovery.SshTransport):
+            def __init__(self):
+                super().__init__("dut")
+                self.reads = 0
+
+            def run(self, command, timeout=10.0):
+                if command.startswith("ls -1"):
+                    return 0, "\n".join(files) + "\n", ""
+                self.reads += 1
+                paths = [p.strip("'") for p in command.split("; do ")[0].split()[2:]]
+                out = "".join(f"@@FILE@@{p}\n{base64.b64encode(p.encode()).decode()}\n"
+                              for p in paths)
+                return 0, out, ""
+
+        def parse(data, source_path=""):
+            return SimpleNamespace(kcontrols=[SimpleNamespace(name=n)
+                                              for n in ctls[data.decode()]])
+
+        t = FakeSsh()
+        card = SoundCardInfo(card_id=0, id="sofsdw", driver="sof-soundwire",
+                             name="sof-soundwire", longname="", components="")
+        with mock.patch.object(discovery, "parse_tplg_bytes", side_effect=parse):
+            path, how = discovery._detect_tplg_path(t, card, "", live)
+        self.assertEqual(path, files[80])
+        self.assertIn("kcontrol name match", how)
+        self.assertEqual(t.reads, 3)    # 100 files in batches of 40
+
+
 class TestGraphAndRender(unittest.TestCase):
     def test_parse_amixer_contents(self) -> None:
         kctls = parse_amixer_contents(SAMPLE_AMIXER)
