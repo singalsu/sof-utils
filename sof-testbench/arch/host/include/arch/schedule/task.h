@@ -16,6 +16,14 @@
 #ifndef __ARCH_SCHEDULE_TASK_H__
 #define __ARCH_SCHEDULE_TASK_H__
 
+/*
+ * Zephyr thread option of a user mode thread, used by the SOF DP task setup.
+ * The host DP scheduler threads ignore it.
+ */
+#ifndef K_USER
+#define K_USER (1 << 2)
+#endif
+
 #endif /* __ARCH_SCHEDULE_TASK_H__ */
 
 #else

@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Root Kconfig of the sof-utils host library build. It adds the multi-core
+# and DP options of the sof-utils testbench to the SOF Kconfig. SOF defines
+# them only for Zephyr builds, and MP_MAX_NUM_CPUS for host builds without a
+# prompt, so a defconfig can't set them. They are defined here before the
+# SOF Kconfig so that these definitions and defaults come first.
+#
+# Sourced files are relative to srctree, the SOF source directory.
+
+mainmenu "SOF $(PROJECTVERSION) sof-utils testbench configuration"
+
+comment "Compiler: $(CC_VERSION_TEXT)"
+
+config MP_MAX_NUM_CPUS
+	int "Maximum number of simulated DSP cores"
+	default 8
+	range 1 8
+	help
+	  Maximum number of DSP cores simulated with host threads. CORE_COUNT
+	  selects the number of used cores up to this.
+
+config PIPELINE_2_0
+	bool "Pipeline 2.0"
+	depends on IPC_MAJOR_4
+	help
+	  Pipeline 2.0 features needed by the DP scheduler.
+
+config ZEPHYR_DP_SCHEDULER
+	bool "DP scheduler with host threads"
+	depends on IPC_MAJOR_4 && PIPELINE_2_0
+	help
+	  Data processing (DP) scheduling of modules, emulated with host
+	  threads by the sof-utils testbench.
+
+config ZEPHYR_DP_SCHEDULER_MIN_STACK_SIZE
+	int "Minimum stack size for DP processing thread"
+	default 512
+	depends on ZEPHYR_DP_SCHEDULER
+	help
+	  Minimum stack size of a DP task, as in the SOF Zephyr Kconfig. The
+	  host threads don't use it.
+
+config CROSS_CORE_STREAM
+	bool "Cross-core streams"
+	depends on IPC_MAJOR_4
+	help
+	  Binding of modules on different simulated cores.
+
+source "Kconfig.sof"
