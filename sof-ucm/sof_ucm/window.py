@@ -1334,15 +1334,16 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
     # -----------------------------------------------------------------
     # EQ IIR / FIR blob decode and response plot
     # -----------------------------------------------------------------
-    def _show_eq_blob(self, data: bytes, title: str, name_hint: str) -> None:
+    def _show_eq_blob(self, data: bytes, title: str, name_hint: str) -> Optional[EqBlobWindow]:
         try:
             blob = decode_eq_blob(data, name_hint)
         except (EqBlobError, ValueError, struct_error) as exc:
             self.append_log(f"[ERR] EQ blob {title}: {exc}")
-            return
+            return None
         win = EqBlobWindow(self, title, blob)
         win.present()
         self.append_log(f"[INFO] Decoded {blob.kind.upper()} blob {title}")
+        return win
 
     def _on_plot_eq_kcontrol(self, kctl: KcontrolInfo) -> None:
         if not self.snap or not self.snap.card:
@@ -1355,7 +1356,15 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
 
             def finish() -> bool:
                 if ok:
-                    self._show_eq_blob(txt.encode("ascii"), kctl.name, kctl.name)
+                    data = txt.encode("ascii")
+                    win = self._show_eq_blob(data, kctl.name, kctl.name)
+                    if win is not None:
+                        win.follow_source(
+                            lambda: read_kcontrol_blob(transport, cid, kctl),
+                            data,
+                            kctl.name,
+                            interval_ms=2000 if transport.is_remote else 1000,
+                        )
                 else:
                     self.append_log(f"[ERR] {kctl.name}: {txt}")
                 return False
