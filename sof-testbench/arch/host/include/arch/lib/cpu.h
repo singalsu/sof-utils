@@ -10,6 +10,8 @@
 #ifndef __ARCH_LIB_CPU_H__
 #define __ARCH_LIB_CPU_H__
 
+#include <stdbool.h>
+
 int __attribute__((weak)) host_cpu_num_cores(void);
 int __attribute__((weak)) host_cpu_enable_core(int id);
 void __attribute__((weak)) host_cpu_disable_core(int id);
@@ -60,6 +62,9 @@ static inline int arch_cpu_enabled_cores(void)
 
 int arch_cpu_get_id(void);
 void host_cpu_set_id(int id);
+bool host_cpu_is_me(int id);
+void host_ipc_begin(void);
+void host_ipc_end(void);
 
 static inline int arch_cpu_restore_secondary_cores(void)
 {

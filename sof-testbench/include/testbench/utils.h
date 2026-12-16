@@ -205,6 +205,18 @@ void tb_collect_heap_usage(struct testbench_prm *tp, struct tb_heap_usage_record
 void tb_debug_print(char *message);
 void tb_free(struct sof *sof);
 void tb_free_topology(struct testbench_prm *tp);
+
+struct ipc_cmd_hdr;
+
+/**
+ * @brief Process an IPC message as the firmware IPC handler.
+ *
+ * The IPC starts on the primary core, and the simulated core follows the
+ * cores where the firmware would process the IPC.
+ *
+ * @param hdr IPC message header in the mailbox.
+ */
+void tb_ipc_cmd(struct ipc_cmd_hdr *hdr);
 void tb_getcycles(uint64_t *cycles);
 void tb_gettime(struct timespec *td);
 void tb_show_file_stats(struct testbench_prm *tp, int pipeline_id);

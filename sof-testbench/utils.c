@@ -6,6 +6,7 @@
 #include <platform/lib/ll_schedule.h>
 #include <sof/audio/component.h>
 #include <sof/ipc/topology.h>
+#include <sof/lib/cpu.h>
 #include <sof/ipc/msg.h>
 #include <sof/ipc/notification_pool.h>
 #include <sof/schedule/schedule.h>
@@ -213,6 +214,13 @@ bool tb_schedule_pipeline_check_state(struct testbench_prm *tp)
 struct ipc_data {
 	struct ipc_data_host_buffer dh_buffer;
 };
+
+void tb_ipc_cmd(struct ipc_cmd_hdr *hdr)
+{
+	host_ipc_begin();
+	ipc_cmd(hdr);
+	host_ipc_end();
+}
 
 void tb_free(struct sof *sof)
 {

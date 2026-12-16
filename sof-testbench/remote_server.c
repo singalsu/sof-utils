@@ -2885,7 +2885,7 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 				cpu_enable_core(core);
 
 			memcpy(mbox, &msg, sizeof(msg));
-			ipc_cmd((struct ipc_cmd_hdr *)mbox);
+			tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 			uint32_t st = mbox[0] & 0x00FFFFFFU;
 
 			pthread_cond_broadcast(&g_tb_cond);
@@ -2962,7 +2962,7 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 			mbox[0] = msg.primary.dat;
 			mbox[1] = msg.extension.dat;
 			memcpy(&mbox[2], &init_payload, sizeof(init_payload));
-			ipc_cmd((struct ipc_cmd_hdr *)mbox);
+			tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 			uint32_t st = mbox[0] & 0x00FFFFFFU;
 
 			off += snprintf(out_buf + off, out_cap - off,
@@ -2999,7 +2999,7 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 			msg.extension.r.multi_ppl = 0;
 			mbox[0] = msg.primary.dat;
 			mbox[1] = msg.extension.dat;
-			ipc_cmd((struct ipc_cmd_hdr *)mbox);
+			tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 			uint32_t st = mbox[0] & 0x00FFFFFFU;
 
 			schedule_ll_run_tasks();
@@ -3021,7 +3021,7 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 			msg.primary.r.rsp = SOF_IPC4_MESSAGE_DIR_MSG_REQUEST;
 			msg.primary.r.instance_id = inst_id;
 			memcpy(mbox, &msg, sizeof(msg));
-			ipc_cmd((struct ipc_cmd_hdr *)mbox);
+			tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 			uint32_t st = mbox[0] & 0x00FFFFFFU;
 
 			off += snprintf(out_buf + off, out_cap - off,
@@ -3052,7 +3052,7 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 			bu.extension.r.dst_queue = dq;
 			bu.extension.r.src_queue = sq;
 			memcpy(mbox, &bu, sizeof(bu));
-			ipc_cmd((struct ipc_cmd_hdr *)mbox);
+			tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 			uint32_t st = mbox[0] & 0x00FFFFFFU;
 
 			off += snprintf(out_buf + off, out_cap - off,
@@ -3078,7 +3078,7 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 			del.primary.r.module_id = mid;
 			del.primary.r.instance_id = iid;
 			memcpy(mbox, &del, sizeof(del));
-			ipc_cmd((struct ipc_cmd_hdr *)mbox);
+			tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 			uint32_t st = mbox[0] & 0x00FFFFFFU;
 
 			off += snprintf(out_buf + off, out_cap - off,
@@ -5654,7 +5654,7 @@ static void *tb_client_worker_fn(void *arg)
 					}
 				}
 
-				ipc_cmd((struct ipc_cmd_hdr *)mbox);
+				tb_ipc_cmd((struct ipc_cmd_hdr *)mbox);
 
 				/* Track active file component state for IPC-created file modules */
 				if (msg_tgt == SOF_IPC4_MESSAGE_TARGET_MODULE_MSG &&
