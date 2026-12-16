@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""GTK4 window that plots decoded SOF EQ IIR / EQ FIR / DRC blobs.
+"""GTK4 window that plots decoded SOF EQ IIR / EQ FIR / DRC / TDFB blobs.
 
 EQ blobs are shown as the magnitude response of each audio channel versus
 frequency, DRC blobs as the static compression curve (output peak level
-versus input peak level in dBFS).
+versus input peak level in dBFS) and TDFB blobs as polar beam patterns.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import cairo
@@ -29,6 +29,15 @@ from .eq_blob import (  # noqa: E402
     log_freqs,
 )
 from .sof_blob import SofBlob, decode_sof_blob  # noqa: E402
+from .tdfb_blob import (  # noqa: E402
+    POLAR_FREQS,
+    TdfbBlob,
+    beam_pattern_db,
+    channel_groups,
+    mic_spacing,
+    silent_channels,
+    with_mic_spacing,
+)
 
 RATES = (8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000, 192000)
 
@@ -450,8 +459,317 @@ def describe_drc_blob(blob: DrcBlob, fs: int) -> str:
     ])
 
 
+# ---------------------------------------------------------------------------
+# TDFB polar beam pattern
+# ---------------------------------------------------------------------------
+
+@dataclass
+class PolarSpec:
+    """What to draw in a polar plot: curves of dB versus azimuth (degrees)."""
+    azimuths: List[float]
+    curves: List[PlotCurve]
+    steer_az: Optional[float] = None
+    floor_db: float = -30.0
+
+
+def tdfb_angle_label(blob: TdfbBlob, angle_index: Optional[int]) -> str:
+    """Combo label for a steer angle (with its enum value) or beam off."""
+    if angle_index is None:
+        return "beam off (pass-through)"
+    a = blob.angles[angle_index]
+    lbl = f"az {a.azimuth}°, el {a.elevation}°"
+    if blob.angle_enum_mult:
+        q, r = divmod(a.azimuth - blob.angle_enum_offs, blob.angle_enum_mult)
+        if r == 0 and 0 <= q <= 15:
+            lbl += f" (enum {q})"
+    return lbl
+
+
+def tdfb_views(blob: TdfbBlob, angle_index: Optional[int], fs: float) -> List[Tuple[str, str]]:
+    """``(id, label)`` choices of what to show for a steer angle.
+
+    ``g<n>``: channel group n at all plot frequencies; ``f<Hz>``: all
+    channel groups at one frequency (offered when the groups differ).
+    """
+    freqs = [f for f in POLAR_FREQS if f < fs / 2]
+    groups = channel_groups(blob, angle_index)
+    views: List[Tuple[str, str]] = []
+    if len(groups) > 1:
+        views += [(f"f{int(f)}", f"all channels at {f / 1000:g} kHz") for f in freqs]
+    for n, (chs, _filters) in enumerate(groups):
+        views.append((f"g{n}", f"ch {','.join(str(c) for c in chs)} at "
+                      + ", ".join(f"{f / 1000:g}" for f in freqs) + " kHz"))
+    silent = silent_channels(blob, angle_index)
+    if silent:
+        # No pattern to draw, but the channels are not left out of the list
+        views.append(("silent", f"ch {','.join(str(c) for c in silent)} silent ("
+                      + ("no microphone" if angle_index is None else "no filters") + ")"))
+    return views
+
+
+def _fmt_polar_value(cv: PlotCurve, _x: float, y: float) -> str:
+    return f"{cv.label.split(', peak')[0]}: {y:+.1f} dB"
+
+
+def tdfb_polar_spec(blob: TdfbBlob, angle_index: Optional[int], view: str, fs: float) -> PolarSpec:
+    """Polar plot setup for one steer angle and view id from ``tdfb_views()``."""
+    az = [float(a) for a in range(-180, 181)]
+    freqs = [f for f in POLAR_FREQS if f < fs / 2]
+    groups = channel_groups(blob, angle_index)
+    curves: List[PlotCurve] = []
+    if view == "silent":
+        pass
+    elif view.startswith("f"):
+        f = float(view[1:])
+        for chs, filters in groups:
+            chs_s = ",".join(str(c) for c in chs)
+            if angle_index is None:
+                what = f"mic {filters[0]} pass-through"
+            else:
+                what = f"{len(filters)} filter{'' if len(filters) == 1 else 's'}"
+            curves.append(PlotCurve(
+                label=f"ch {chs_s} ({what})",
+                db=beam_pattern_db(blob, angle_index, chs[0], f, fs, az), channels=chs_s))
+    elif groups:
+        n = int(view[1:]) if view.startswith("g") else 0
+        chs, _filters = groups[min(n, len(groups) - 1)]
+        for f in freqs:
+            curves.append(PlotCurve(
+                label=f"{f / 1000:g} kHz",
+                db=beam_pattern_db(blob, angle_index, chs[0], f, fs, az),
+                channels=",".join(str(c) for c in chs)))
+    # Peak direction in the legend: the channels of one angle entry may beam
+    # to different directions (e.g. +az and -az). Front/back mirror peaks of
+    # line arrays tie, prefer the one nearer to 0 degrees.
+    for cv in curves:
+        k = max(range(len(az)), key=lambda j: (round(cv.db[j], 2), -abs(az[j])))
+        cv.label += f", peak {az[k]:g}°"
+    steer = None if angle_index is None else float(blob.angles[angle_index].azimuth)
+    return PolarSpec(azimuths=az, curves=curves, steer_az=steer)
+
+
+class PolarPlot(Gtk.DrawingArea):
+    """Polar dB plot with 0° at the top and azimuth growing counterclockwise."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.set_content_width(560)
+        self.set_content_height(460)
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.spec: Optional[PolarSpec] = None
+        self._hover: Optional[Tuple[float, float]] = None
+        self._geom = (0.0, 0.0, 1.0)
+        self.set_draw_func(self._on_draw)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+    @property
+    def curves(self) -> List[PlotCurve]:
+        return self.spec.curves if self.spec else []
+
+    def set_spec(self, spec: PolarSpec) -> None:
+        self.spec = spec
+        self.queue_draw()
+
+    def _on_motion(self, _c: Gtk.EventControllerMotion, x: float, y: float) -> None:
+        self._hover = (x, y)
+        self.queue_draw()
+
+    def _on_leave(self, _c: Gtk.EventControllerMotion) -> None:
+        self._hover = None
+        self.queue_draw()
+
+    def _is_dark(self) -> bool:
+        try:
+            c = self.get_color()
+            return (0.2126 * c.red + 0.7152 * c.green + 0.0722 * c.blue) > 0.5
+        except Exception:
+            return False
+
+    def _on_draw(self, _area: Gtk.DrawingArea, cr: cairo.Context, width: int, height: int) -> None:
+        dark = self._is_dark()
+        chrome = _CHROME[dark]
+        series = _SERIES_DARK if dark else _SERIES_LIGHT
+        cr.set_source_rgb(*_rgb(chrome["surface"]))
+        cr.paint()
+        spec = self.spec
+        if spec is None or not spec.curves:
+            return
+        cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
+        cr.set_font_size(11)
+        legend_h = 16 * len(spec.curves) + 10
+        cx = width / 2.0
+        R = min(width / 2.0 - 40.0, (height - legend_h - 40.0) / 2.0)
+        if R < 40:
+            return
+        cy = 20.0 + R
+        self._geom = (cx, cy, R)
+        top = max(0.0, 5.0 * math.ceil(max(max(c.db) for c in spec.curves) / 5.0))
+        lo = spec.floor_db
+
+        def radius(db: float) -> float:
+            return R * (min(max(db, lo), top) - lo) / (top - lo)
+
+        def pt(az: float, r: float) -> Tuple[float, float]:
+            a = math.radians(az)
+            return cx - r * math.sin(a), cy - r * math.cos(a)
+
+        # Rings every 10 dB and spokes every 30 degrees
+        cr.set_line_width(1.0)
+        d = math.ceil(lo / 10.0) * 10.0
+        while d <= top + 1e-9:
+            cr.set_source_rgb(*_rgb(chrome["axis"] if abs(d - top) < 1e-9 else chrome["grid"]))
+            # The previous label leaves a current point, start a new subpath
+            # so that no line is drawn from it to the ring
+            cr.new_sub_path()
+            cr.arc(cx, cy, radius(d), 0, 2 * math.pi)
+            cr.stroke()
+            lbl = f"{d:g} dB"
+            x, y = pt(15.0, radius(d))
+            cr.set_source_rgb(*_rgb(chrome["ink2"]))
+            cr.move_to(x + 2, y + 4)
+            cr.show_text(lbl)
+            d += 10.0
+        for az in range(-150, 181, 30):
+            cr.set_source_rgb(*_rgb(chrome["grid"]))
+            cr.move_to(cx, cy)
+            cr.line_to(*pt(az, R))
+            cr.stroke()
+            lbl = f"{az}°"
+            ext = cr.text_extents(lbl)
+            x, y = pt(az, R + 16)
+            cr.set_source_rgb(*_rgb(chrome["ink2"]))
+            cr.move_to(x - ext.x_advance / 2, y + ext.height / 2)
+            cr.show_text(lbl)
+
+        # Steer direction: dashed spoke
+        if spec.steer_az is not None:
+            cr.save()
+            cr.set_dash([4.0, 3.0])
+            cr.set_source_rgb(*_rgb(chrome["ink2"]))
+            cr.move_to(cx, cy)
+            cr.line_to(*pt(spec.steer_az, R))
+            cr.stroke()
+            cr.restore()
+
+        # Curves, 2 px, fixed slot order
+        cr.save()
+        cr.new_path()
+        cr.arc(cx, cy, R + 1, 0, 2 * math.pi)
+        cr.clip()
+        cr.set_line_width(2.0)
+        cr.set_line_join(cairo.LINE_JOIN_ROUND)
+        for i, cv in enumerate(spec.curves):
+            cr.set_source_rgb(*_rgb(series[i % len(series)]))
+            for k, (az, v) in enumerate(zip(spec.azimuths, cv.db)):
+                x, y = pt(az, radius(v))
+                if k == 0:
+                    cr.move_to(x, y)
+                else:
+                    cr.line_to(x, y)
+            cr.stroke()
+        cr.restore()
+
+        # Legend below the plot
+        ly = cy + R + 34
+        lx = 20.0
+        if spec.steer_az is not None:
+            cr.save()
+            cr.set_dash([4.0, 3.0])
+            cr.set_source_rgb(*_rgb(chrome["ink2"]))
+            cr.set_line_width(1.0)
+            lbl = f"angle entry {spec.steer_az:g}°"
+            ext = cr.text_extents(lbl)
+            x = width - 20 - ext.x_advance - 24
+            cr.move_to(x, ly - 4)
+            cr.line_to(x + 18, ly - 4)
+            cr.stroke()
+            cr.restore()
+            cr.set_source_rgb(*_rgb(chrome["ink"]))
+            cr.move_to(x + 24, ly)
+            cr.show_text(lbl)
+        for i, cv in enumerate(spec.curves):
+            cr.set_source_rgb(*_rgb(series[i % len(series)]))
+            cr.set_line_width(2.0)
+            cr.move_to(lx, ly + i * 16 - 4)
+            cr.line_to(lx + 18, ly + i * 16 - 4)
+            cr.stroke()
+            cr.set_source_rgb(*_rgb(chrome["ink"]))
+            cr.move_to(lx + 24, ly + i * 16)
+            cr.show_text(cv.label)
+
+        # Hover: spoke at the pointer azimuth and readout box
+        if self._hover is not None:
+            hx, hy = self._hover
+            if math.hypot(hx - cx, hy - cy) <= R + 20:
+                az_h = math.degrees(math.atan2(-(hx - cx), -(hy - cy)))
+                k = min(range(len(spec.azimuths)), key=lambda j: abs(spec.azimuths[j] - az_h))
+                azk = spec.azimuths[k]
+                cr.set_source_rgb(*_rgb(chrome["axis"]))
+                cr.set_line_width(1.0)
+                cr.move_to(cx, cy)
+                cr.line_to(*pt(azk, R))
+                cr.stroke()
+                lines: List[Tuple[Optional[str], str]] = [(None, f"az {azk:g}°")]
+                for i, cv in enumerate(spec.curves):
+                    color = series[i % len(series)]
+                    x, y = pt(azk, radius(cv.db[k]))
+                    cr.set_source_rgb(*_rgb(chrome["surface"]))
+                    cr.arc(x, y, 5.5, 0, 2 * math.pi)
+                    cr.fill()
+                    cr.set_source_rgb(*_rgb(color))
+                    cr.arc(x, y, 4.0, 0, 2 * math.pi)
+                    cr.fill()
+                    lines.append((color, _fmt_polar_value(cv, azk, cv.db[k])))
+                tw = max(cr.text_extents(t).x_advance for _c, t in lines) + 24
+                th = 15 * len(lines) + 8
+                bx, by = 8.0, 8.0
+                cr.set_source_rgb(*_rgb(chrome["surface"]))
+                cr.rectangle(bx, by, tw, th)
+                cr.fill_preserve()
+                cr.set_source_rgb(*_rgb(chrome["axis"]))
+                cr.stroke()
+                for j, (color, txt) in enumerate(lines):
+                    if color:
+                        cr.set_source_rgb(*_rgb(color))
+                        cr.rectangle(bx + 6, by + 6 + 15 * j, 6, 6)
+                        cr.fill()
+                    cr.set_source_rgb(*_rgb(chrome["ink"] if color else chrome["ink2"]))
+                    cr.move_to(bx + (16 if color else 8), by + 15 + 15 * j - 2)
+                    cr.show_text(txt)
+
+
+def describe_tdfb_blob(blob: TdfbBlob) -> str:
+    """Multi-line text summary of a decoded TDFB blob."""
+    az = [a.azimuth for a in blob.angles]
+    el = sorted({a.elevation for a in blob.angles})
+    if len(az) > 3:
+        step = az[1] - az[0]
+        regular = all(az[i + 1] - az[i] == step for i in range(len(az) - 1))
+        az_s = f"{az[0]}..{az[-1]} step {step}" if regular else " ".join(str(a) for a in az)
+    else:
+        az_s = " ".join(str(a) for a in az)
+    taps = sorted({len(f) for f in blob.filters[:blob.num_filters * blob.num_angles]})
+    mics = "  ".join(f"({x * 1000:.1f}, {y * 1000:.1f}, {z * 1000:.1f})" for x, y, z in blob.mics)
+    return "\n".join([
+        f"TDFB: {blob.size} bytes, {blob.num_filters} filters, {blob.num_output_channels} output channels, "
+        f"{blob.num_output_streams} streams{', beam off defined' if blob.beam_off_defined else ''}"
+        f"{', DOA tracking' if blob.track_doa else ''}",
+        f"steer angles ({blob.num_angles}): az {az_s}, el {' '.join(str(e) for e in el)}; "
+        f"enum angle = value x {blob.angle_enum_mult} + {blob.angle_enum_offs}",
+        f"FIR taps {'/'.join(str(t) for t in taps)}; input ch {list(blob.input_channel_select)}, "
+        f"output mix {['0x%x' % m for m in blob.output_channel_mix]}",
+        f"mics (mm): {mics or 'not defined'}",
+    ])
+
+
 def describe_blob(blob: SofBlob, fs: int = 48000) -> str:
-    """Multi-line text summary of a decoded EQ or DRC blob."""
+    """Multi-line text summary of a decoded EQ, DRC or TDFB blob."""
+    if isinstance(blob, TdfbBlob):
+        return describe_tdfb_blob(blob)
     if isinstance(blob, DrcBlob):
         return describe_drc_blob(blob, fs)
     return describe_eq_blob(blob)
@@ -465,7 +783,7 @@ def plot_spec_for(blob: SofBlob, fs: int) -> PlotSpec:
 
 
 class BlobPlotWindow(Gtk.Window):
-    """Top-level window showing a decoded EQ or DRC blob and its plot."""
+    """Top-level window showing a decoded EQ, DRC or TDFB blob and its plot."""
 
     def __init__(self, parent: Optional[Gtk.Window], title: str, blob: SofBlob, fs: int = 48000) -> None:
         super().__init__(title=title)
@@ -515,8 +833,60 @@ class BlobPlotWindow(Gtk.Window):
         self.live_row.set_visible(False)
         box.append(self.live_row)
 
+        # TDFB beam selection and mic spacing rows, shown only for TDFB blobs
+        self.tdfb_row = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        beam_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        spacing_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.tdfb_row.append(beam_row)
+        self.tdfb_row.append(spacing_row)
+        beam_row.append(Gtk.Label(label="Beam:"))
+        self.angle_combo = Gtk.ComboBoxText()
+        self.angle_combo.set_tooltip_text("Steer angle filter set, as selected by the angle enum control")
+        self.angle_combo.connect("changed", self._on_tdfb_angle_changed)
+        beam_row.append(self.angle_combo)
+        beam_row.append(Gtk.Label(label="Show:"))
+        self.view_combo = Gtk.ComboBoxText()
+        self.view_combo.connect("changed", self._on_tdfb_view_changed)
+        beam_row.append(self.view_combo)
+        spacing_row.append(Gtk.Label(label="Mic spacing (mm):"))
+        self.spacing_entry = Gtk.Entry()
+        self.spacing_entry.set_width_chars(6)
+        self.spacing_entry.set_tooltip_text(
+            "Distance of the closest microphone pair, by default the blob design value. "
+            "Enter the spacing of the device microphones to scale the geometry to it; "
+            "clear the field to return to the blob value.")
+        self.spacing_entry.connect("activate", lambda _e: self._on_spacing_changed())
+        focus = Gtk.EventControllerFocus()
+        focus.connect("leave", lambda _c: self._on_spacing_changed())
+        self.spacing_entry.add_controller(focus)
+        spacing_row.append(self.spacing_entry)
+        self.spacing_lbl = Gtk.Label(label="", xalign=0.0)
+        spacing_row.append(self.spacing_lbl)
+        spacing_row.append(Gtk.Label(label="  Input channels:"))
+        self.inch_spin = Gtk.SpinButton.new_with_range(1, 32, 1)
+        self.inch_spin.set_tooltip_text(
+            "Channel count of the stream into the TDFB, not stored in the blob. By default the "
+            "microphones the filters use. With the beam off the firmware copies input channel N "
+            "to output channel N when the input and output channel counts are equal, otherwise "
+            "it routes the microphones with the output channel mix.")
+        self.inch_spin.connect("value-changed", self._on_input_channels_changed)
+        spacing_row.append(self.inch_spin)
+        # None: the input channels used by the filters
+        self._input_channels: Optional[int] = None
+        # None: use the blob microphone locations as such
+        self._mic_spacing_mm: Optional[float] = None
+        self.tdfb_row.set_visible(False)
+        box.append(self.tdfb_row)
+        self._tdfb_filling = False
+        self._tdfb_angle: Optional[int] = None    # None = beam off
+        self._tdfb_angle_set = False
+        self._tdfb_angle_sig: Optional[Tuple] = None
+
         self.plot = BlobPlot()
         box.append(self.plot)
+        self.polar = PolarPlot()
+        self.polar.set_visible(False)
+        box.append(self.polar)
         self.set_child(box)
         self._update()
 
@@ -529,6 +899,9 @@ class BlobPlotWindow(Gtk.Window):
         self._timer_id = 0
         self._busy = False
         self._closed = False
+        self._state_reader: Optional[Callable[[], Tuple[Optional[int], Optional[bool]]]] = None
+        self._last_state: Optional[Tuple[Optional[int], Optional[bool]]] = None
+        self._tdfb_on_angle: Optional[int] = None    # beam before switch off
         self.connect("close-request", self._on_close_request)
         self.connect("destroy", lambda _w: self._on_close_request(self))
 
@@ -540,7 +913,134 @@ class BlobPlotWindow(Gtk.Window):
 
     def _update(self) -> None:
         self.info_lbl.set_text(describe_blob(self.blob, self.fs))
-        self.plot.set_spec(plot_spec_for(self.blob, self.fs))
+        is_tdfb = isinstance(self.blob, TdfbBlob)
+        self.tdfb_row.set_visible(is_tdfb)
+        self.plot.set_visible(not is_tdfb)
+        self.polar.set_visible(is_tdfb)
+        if is_tdfb:
+            self._fill_tdfb_angles()
+            self._fill_input_channels()
+            self._fill_tdfb_views()
+            self._update_polar()
+        else:
+            self.plot.set_spec(plot_spec_for(self.blob, self.fs))
+
+    # TDFB beam and view selection -------------------------------------
+    def _fill_tdfb_angles(self) -> None:
+        blob = self.blob
+        sig = (tuple((a.azimuth, a.elevation) for a in blob.angles),
+               blob.angle_enum_mult, blob.angle_enum_offs)
+        if sig == self._tdfb_angle_sig:
+            return
+        self._tdfb_angle_sig = sig
+        if (not self._tdfb_angle_set
+                or self._tdfb_angle is not None and self._tdfb_angle >= len(blob.angles)):
+            # Default to the beam closest to the front
+            self._tdfb_angle = min(range(len(blob.angles)), key=lambda i: abs(blob.angles[i].azimuth))
+            self._tdfb_angle_set = True
+        self._tdfb_filling = True
+        self.angle_combo.remove_all()
+        for i in range(len(blob.angles)):
+            self.angle_combo.append(f"a{i}", tdfb_angle_label(blob, i))
+        # Beam off is a pass-through also without a beam-off set in the blob
+        self.angle_combo.append("off", tdfb_angle_label(blob, None))
+        self.angle_combo.set_active_id("off" if self._tdfb_angle is None else f"a{self._tdfb_angle}")
+        self._tdfb_filling = False
+
+    def _fill_tdfb_views(self) -> None:
+        prev = self.view_combo.get_active_id()
+        views = tdfb_views(self._plot_tdfb_blob(), self._tdfb_angle, self.fs)
+        self._tdfb_filling = True
+        self.view_combo.remove_all()
+        for vid, lbl in views:
+            self.view_combo.append(vid, lbl)
+        ids = [v[0] for v in views]
+        if ids:
+            self.view_combo.set_active_id(prev if prev in ids else ids[0])
+        self._tdfb_filling = False
+
+    def _plot_tdfb_blob(self) -> TdfbBlob:
+        """The blob with the microphone spacing and the input channel count
+        from the window applied."""
+        blob = self.blob
+        if self._input_channels is not None:
+            blob = replace(blob, input_channels=max(self._input_channels, blob.used_input_channels()))
+        if self._mic_spacing_mm is None:
+            return blob
+        return with_mic_spacing(blob, self._mic_spacing_mm / 1000.0)
+
+    def _fill_input_channels(self) -> None:
+        used = self.blob.used_input_channels()
+        self._tdfb_filling = True
+        # The firmware rejects a stream with fewer channels than the filters use
+        self.inch_spin.set_range(used, max(32, used))
+        self.inch_spin.set_value(max(self._input_channels or used, used))
+        self._tdfb_filling = False
+
+    def _on_input_channels_changed(self, spin: Gtk.SpinButton) -> None:
+        if self._tdfb_filling or not isinstance(self.blob, TdfbBlob):
+            return
+        n = spin.get_value_as_int()
+        self._input_channels = None if n == self.blob.used_input_channels() else n
+        self._fill_tdfb_views()
+        self._update_polar()
+
+    def _blob_spacing_text(self) -> str:
+        d0 = mic_spacing(self.blob)
+        return "" if d0 is None else f"{d0 * 1000:.1f}"
+
+    def _update_polar(self) -> None:
+        view = self.view_combo.get_active_id() or "g0"
+        blob_txt = self._blob_spacing_text()
+        if self._mic_spacing_mm is None:
+            # Follow the blob design value until the user enters another one
+            self.spacing_entry.set_text(blob_txt)
+            self.spacing_entry.remove_css_class("error")
+            self.spacing_lbl.set_text("blob design" if blob_txt else "no mic locations in blob")
+        else:
+            self.spacing_lbl.set_text(f"blob design {blob_txt} mm" if blob_txt else "no mic locations in blob")
+        self.polar.set_spec(tdfb_polar_spec(self._plot_tdfb_blob(), self._tdfb_angle, view, self.fs))
+
+    def _on_spacing_changed(self) -> None:
+        txt = self.spacing_entry.get_text().strip().replace(",", ".")
+        if not txt or (self._mic_spacing_mm is None and txt == self._blob_spacing_text()):
+            value: Optional[float] = None
+        else:
+            try:
+                value = float(txt)
+            except ValueError:
+                value = -1.0
+            if not 0.0 < value <= 1000.0:
+                self.spacing_entry.add_css_class("error")
+                return
+        self.spacing_entry.remove_css_class("error")
+        if value != self._mic_spacing_mm or not txt:
+            self._mic_spacing_mm = value
+            if isinstance(self.blob, TdfbBlob):
+                self._update_polar()
+
+    def _on_tdfb_angle_changed(self, combo: Gtk.ComboBoxText) -> None:
+        if self._tdfb_filling:
+            return
+        aid = combo.get_active_id()
+        if not aid:
+            return
+        self._tdfb_angle = None if aid == "off" else int(aid[1:])
+        self._fill_tdfb_views()
+        self._update_polar()
+
+    def _on_tdfb_view_changed(self, _combo: Gtk.ComboBoxText) -> None:
+        if not self._tdfb_filling:
+            self._update_polar()
+
+    def select_tdfb_beam(self, angle_index: Optional[int]) -> None:
+        """Select a steer angle (None = beam off) like the TDFB controls do."""
+        if not isinstance(self.blob, TdfbBlob):
+            return
+        if angle_index == self._tdfb_angle:
+            return
+        self._tdfb_angle = angle_index
+        self.angle_combo.set_active_id("off" if angle_index is None else f"a{angle_index}")
 
     def set_blob(self, blob: SofBlob) -> None:
         """Replace the shown blob and redraw the header text and plot."""
@@ -568,6 +1068,45 @@ class BlobPlotWindow(Gtk.Window):
         self.live_row.set_visible(True)
         self._set_status("following, no change yet")
         self._start_timer()
+
+    def follow_tdfb_controls(
+        self,
+        state_reader: Callable[[], Tuple[Optional[int], Optional[bool]]],
+        state: Tuple[Optional[int], Optional[bool]],
+    ) -> None:
+        """Follow the TDFB angle enum and beam switch controls.
+
+        ``state_reader`` runs in the poll worker thread and returns
+        ``(angle_enum_value, beam_on)``, either may be None if the control
+        does not exist. The beam is re-selected only when the controls
+        change, so a beam picked by hand in the window stays until then.
+        """
+        self._state_reader = state_reader
+        self._apply_tdfb_state(state)
+
+    def _apply_tdfb_state(self, state: Tuple[Optional[int], Optional[bool]]) -> None:
+        if self._last_state is not None:
+            # A failed read is None like a missing control: keep the last
+            # value read, a missing control stays None anyway
+            state = tuple(new if new is not None else old
+                          for new, old in zip(state, self._last_state))
+        if state == self._last_state or not isinstance(self.blob, TdfbBlob):
+            return
+        self._last_state = state
+        enum_val, beam_on = state
+        blob = self.blob
+        if beam_on is False:
+            if self._tdfb_angle is not None:
+                self._tdfb_on_angle = self._tdfb_angle
+            self.select_tdfb_beam(None)
+        elif enum_val is not None:
+            self.select_tdfb_beam(blob.angle_for_enum(enum_val))
+        elif beam_on and self._tdfb_angle is None:
+            # No angle enum value: switch on restores the beam shown before off
+            on = self._tdfb_on_angle
+            if on is None or on >= len(blob.angles):
+                on = min(range(len(blob.angles)), key=lambda i: abs(blob.angles[i].azimuth))
+            self.select_tdfb_beam(on)
 
     def _set_status(self, msg: str) -> None:
         self.live_status.set_text(msg)
@@ -602,19 +1141,23 @@ class BlobPlotWindow(Gtk.Window):
             return True
         self._busy = True
         reader = self._reader
+        state_reader = self._state_reader
 
         def worker() -> None:
             ok, txt = reader()
-            GLib.idle_add(self._on_poll_result, ok, txt)
+            state = state_reader() if state_reader else None
+            GLib.idle_add(self._on_poll_result, ok, txt, state)
 
         threading.Thread(target=worker, daemon=True).start()
         return True
 
-    def _on_poll_result(self, ok: bool, txt: str) -> bool:
+    def _on_poll_result(self, ok: bool, txt: str, state: Optional[Tuple] = None) -> bool:
         self._busy = False
         if self._closed or not self.live_chk.get_active():
             # Closed, or paused while the read was in flight: keep the plot
             return False
+        if state is not None:
+            self._apply_tdfb_state(state)
         if not ok:
             self._set_status(f"read failed: {txt}")
             return False

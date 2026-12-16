@@ -1123,6 +1123,46 @@ def read_kcontrol_blob(
     return False, err.strip() or out.strip() or f"sof-ctl failed (rc={rc})"
 
 
+def read_kcontrol_value(transport: Transport, card_id: int, numid: int) -> Optional[int]:
+    """Read the first value of an integer, boolean or enum kcontrol with amixer."""
+    rc, out, _err = transport.run(f"amixer -c {int(card_id)} cget numid={int(numid)}", timeout=4.0)
+    if rc != 0:
+        return None
+    parsed = parse_amixer_contents(out)
+    if not parsed or not parsed[0].values or not isinstance(parsed[0].values[0], int):
+        return None
+    return parsed[0].values[0]
+
+
+def tdfb_companion_controls(
+    kcontrols: List[KcontrolInfo],
+    bytes_kctl: KcontrolInfo,
+) -> Tuple[Optional[KcontrolInfo], Optional[KcontrolInfo]]:
+    """Find the angle enum and beam switch controls of a TDFB bytes control.
+
+    They share the name prefix, e.g. "Dmic0 Capture TDFB bytes" with
+    "Dmic0 Capture TDFB angle set enum" and "Dmic0 Capture TDFB beam switch".
+    """
+    base = re.sub(r"\s*bytes\s*$", "", bytes_kctl.name, flags=re.IGNORECASE)
+    enum_k: Optional[KcontrolInfo] = None
+    switch_k: Optional[KcontrolInfo] = None
+    for k in kcontrols:
+        # A name boundary after the base, "TDFB2 ..." is another component
+        if k is bytes_kctl or not re.match(re.escape(base) + r"(\s|$)", k.name):
+            continue
+        # Controls of another instance with the same names differ in the
+        # rest of the ALSA control identity
+        if (k.iface, k.index, k.device, k.subdevice) != (
+                bytes_kctl.iface, bytes_kctl.index, bytes_kctl.device, bytes_kctl.subdevice):
+            continue
+        rest = k.name[len(base):].lower()
+        if k.ctl_type == "ENUMERATED" and "angle" in rest and "estimate" not in rest and enum_k is None:
+            enum_k = k
+        elif k.ctl_type == "BOOLEAN" and "beam" in rest and switch_k is None:
+            switch_k = k
+    return enum_k, switch_k
+
+
 def query_pcm_hw_params(transport: Transport, card_id: int, pcm: PcmDeviceInfo) -> PcmDeviceInfo:
     """Query detailed hw_params capabilities for a single PCM via aplay/arecord --dump-hw-params."""
     tool = "arecord" if pcm.direction == "capture" else "aplay"

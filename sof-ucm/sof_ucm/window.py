@@ -30,6 +30,8 @@ from .discovery import (
     probe_live_audio_state,
     run_alsaucm_command,
     read_kcontrol_blob,
+    read_kcontrol_value,
+    tdfb_companion_controls,
     set_kcontrol_value,
 )
 from .graph_builder import (
@@ -1354,8 +1356,16 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         transport = self.transport
         cid = self.snap.card.card_id
 
+        enum_k, switch_k = tdfb_companion_controls(self.snap.kcontrols, kctl)
+
+        def read_state() -> Tuple[Optional[int], Optional[bool]]:
+            ev = read_kcontrol_value(transport, cid, enum_k.numid) if enum_k else None
+            sv = read_kcontrol_value(transport, cid, switch_k.numid) if switch_k else None
+            return ev, (None if sv is None else bool(sv))
+
         def worker() -> None:
             ok, txt = read_kcontrol_blob(transport, cid, kctl)
+            state = read_state() if (enum_k or switch_k) else None
 
             def finish() -> bool:
                 if ok:
@@ -1368,6 +1378,8 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
                             kctl.name,
                             interval_ms=2000 if transport.is_remote else 1000,
                         )
+                        if state is not None:
+                            win.follow_tdfb_controls(read_state, state)
                 else:
                     self.append_log(f"[ERR] {kctl.name}: {txt}")
                 return False
