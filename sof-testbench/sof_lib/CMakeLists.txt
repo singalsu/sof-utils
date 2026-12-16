@@ -72,7 +72,10 @@ if(NOT INIT_CONFIG_found)
 endif()
 
 include("${SOF_SRC_DIR}/scripts/cmake/version.cmake")
-include("${SOF_SRC_DIR}/scripts/cmake/kconfig.cmake")
+# Local copy of the SOF kconfig.cmake with the sof-utils root Kconfig that
+# adds the host multi-core and DP options
+set(SOF_KCONFIG_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Kconfig")
+include("${CMAKE_CURRENT_SOURCE_DIR}/sof_kconfig.cmake")
 read_kconfig_config(${DOT_CONFIG_PATH})
 
 set_property(DIRECTORY APPEND
@@ -114,5 +117,10 @@ endif()
 if(CONFIG_TRACE AND EXISTS "${SOF_SRC_DIR}/src/trace/CMakeLists.txt")
 	add_subdirectory("${SOF_SRC_DIR}/src/trace" "${PROJECT_BINARY_DIR}/src/trace")
 endif()
+
+# ring_buffer.c of the DP scheduler defines ring_buffer_module_unbind() without
+# a prototype. SOF builds it only for Zephyr, without -Wmissing-prototypes.
+set_source_files_properties("${SOF_SRC_DIR}/src/audio/buffers/ring_buffer.c"
+	PROPERTIES COMPILE_OPTIONS "-Wno-error=missing-prototypes")
 
 sof_append_relative_path_definitions(sof)
