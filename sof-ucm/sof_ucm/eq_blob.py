@@ -20,7 +20,7 @@ import math
 import re
 import struct
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence
 
 SOF_ABI_MAGIC = 0x34464F53          # "SOF4"
 SOF_ABI_HDR_WORDS = 8                # magic, type, size, abi, reserved[4]
@@ -176,36 +176,6 @@ def detect_kind(payload: Sequence[int], name_hint: str = "") -> Optional[str]:
     if 0 < w1 <= 64:
         return EQ_KIND_IIR
     return None
-
-
-def is_eq_bytes_kcontrol(kctl: object) -> bool:
-    """True for a BYTES kcontrol whose name marks it as EQ IIR or EQ FIR."""
-    if getattr(kctl, "ctl_type", "") != "BYTES":
-        return False
-    up = str(getattr(kctl, "name", "")).upper()
-    return ("IIR" in up) != ("FIR" in up)
-
-
-def cset_tlv_eq_blob(cmd: str, arg: str) -> Optional[Tuple[str, str]]:
-    """Return ``(control_name, blob_path)`` for a UCM EQ ``cset-tlv`` step.
-
-    Only steps with a literal blob path and an EQ IIR / FIR control name
-    qualify; paths with unexpanded ``${...}`` variables are skipped.
-    """
-    if cmd != "cset-tlv":
-        return None
-    m = re.match(r"""\s*(?:name=)?(?:'([^']*)'|"([^"]*)"|(\S+))\s+(\S.*?)\s*$""", arg)
-    if not m:
-        return None
-    ctl = m.group(1) or m.group(2) or m.group(3) or ""
-    ctl = re.sub(r"^.*\bname=", "", ctl).strip("'\"")
-    path = m.group(4).strip("'\"")
-    if "${" in path or "${" in ctl:
-        return None
-    up = ctl.upper()
-    if ("IIR" in up) == ("FIR" in up):
-        return None
-    return ctl, path
 
 
 # ---------------------------------------------------------------------------

@@ -15,16 +15,13 @@ from sof_ucm.eq_blob import (  # noqa: E402
     SOF_ABI_MAGIC,
     EqBlobError,
     channel_magnitudes_db,
-    cset_tlv_eq_blob,
     decode_eq_blob,
     detect_kind,
     guess_rate_from_name,
-    is_eq_bytes_kcontrol,
     log_freqs,
     magnitude_db,
     response_at,
 )
-from sof_ucm.model import KcontrolInfo  # noqa: E402
 
 FS = 48000.0
 
@@ -171,15 +168,6 @@ class TestEqBlobDecode(unittest.TestCase):
         f = log_freqs(48000, n=10)
         self.assertEqual(len(f), 10)
         self.assertLess(f[-1], 24000)
-        self.assertTrue(is_eq_bytes_kcontrol(KcontrolInfo(numid=1, name="DMIC0 Capture IIR Eq",
-                                                          ctl_type="BYTES")))
-        self.assertFalse(is_eq_bytes_kcontrol(KcontrolInfo(numid=2, name="Dmic0 Capture DRC bytes",
-                                                           ctl_type="BYTES")))
-        self.assertEqual(
-            cset_tlv_eq_blob("cset-tlv", "name='EQIIR1.0 IIR bytes' /blobs/eq_iir/flat.bin"),
-            ("EQIIR1.0 IIR bytes", "/blobs/eq_iir/flat.bin"))
-        self.assertIsNone(cset_tlv_eq_blob("cset-tlv", "name='${var:Iir}' ${var:EndpointIirBlob}"))
-        self.assertIsNone(cset_tlv_eq_blob("cset", "name='EQ IIR' 1"))
 
 
 class TestEqPlotWidget(unittest.TestCase):
@@ -193,11 +181,11 @@ class TestEqPlotWidget(unittest.TestCase):
             self.skipTest("GTK4 not available")
         if not Gtk.init_check() or Gdk.Display.get_default() is None:
             self.skipTest("no display")
-        from sof_ucm.eq_plot import EqBlobWindow
+        from sof_ucm.blob_plot import BlobPlotWindow
 
         payload = iir_payload([0, 0, -1], [(1, [biquad_words(B1, A1)])])
         blob = decode_eq_blob(to_bin(wrap_blob(payload)), "IIR")
-        win = EqBlobWindow(None, "test", blob, fs=16000)
+        win = BlobPlotWindow(None, "test", blob, fs=16000)
         labels = [c.label for c in win.plot.curves]
         self.assertEqual(len(labels), 2)
         self.assertTrue(labels[0].startswith("ch 0,1: resp 0"))
@@ -215,12 +203,12 @@ class TestEqPlotWidget(unittest.TestCase):
         if not Gtk.init_check() or Gdk.Display.get_default() is None:
             self.skipTest("no display")
         import time
-        from sof_ucm.eq_plot import EqBlobWindow
+        from sof_ucm.blob_plot import BlobPlotWindow
 
         first = to_csv(wrap_blob(iir_payload([0, 0], [(1, [biquad_words(B1, A1)])])))
         second = to_csv(wrap_blob(iir_payload([0, -1], [(1, [biquad_words(B1, A1, gain=0.5)])])))
         state = {"data": first}
-        win = EqBlobWindow(None, "IIR", decode_eq_blob(first, "IIR"))
+        win = BlobPlotWindow(None, "IIR", decode_eq_blob(first, "IIR"))
         win.present()
         win.follow_source(lambda: (True, state["data"].decode()), first, "IIR", interval_ms=200)
         db_before = win.plot.curves[0].db[0]

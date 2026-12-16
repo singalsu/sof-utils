@@ -1,12 +1,17 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""GTK4 window that plots decoded SOF EQ IIR / FIR blob channel responses."""
+"""GTK4 window that plots decoded SOF EQ IIR / EQ FIR / DRC blobs.
+
+EQ blobs are shown as the magnitude response of each audio channel versus
+frequency, DRC blobs as the static compression curve (output peak level
+versus input peak level in dBFS).
+"""
 
 from __future__ import annotations
 
 import math
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import cairo
@@ -15,14 +20,15 @@ import gi
 gi.require_version("Gtk", "4.0")
 from gi.repository import GLib, Gtk  # noqa: E402
 
+from .drc_blob import DrcBlob, static_curve_db  # noqa: E402
 from .eq_blob import (  # noqa: E402
     EQ_KIND_FIR,
     EqBlob,
     EqBlobError,
     channel_magnitudes_db,
-    decode_eq_blob,
     log_freqs,
 )
+from .sof_blob import SofBlob, decode_sof_blob  # noqa: E402
 
 RATES = (8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000, 192000)
 
@@ -42,10 +48,38 @@ def _rgb(hex_str: str) -> Tuple[float, float, float]:
 
 @dataclass
 class PlotCurve:
-    """One plotted magnitude curve with its legend label."""
+    """One plotted curve with its legend label.
+
+    ``db`` holds the y values. A ``reference`` curve (such as the 1:1 line
+    of a DRC plot) is drawn as a thin dashed line in the axis ink, takes no
+    series color and is left out of the hover readout.
+    """
     label: str
     db: List[float]
     channels: str = ""
+    reference: bool = False
+
+
+def _fmt_freq(f: float) -> str:
+    return f"{f:.0f} Hz"
+
+
+def _fmt_eq_value(cv: PlotCurve, _x: float, y: float) -> str:
+    return f"ch {cv.channels}: {y:+.2f} dB"
+
+
+@dataclass
+class PlotSpec:
+    """What to draw: x values, curves and the axis setup."""
+    xs: List[float]
+    curves: List[PlotCurve]
+    x_log: bool = True
+    x_label: str = "Frequency (Hz)"
+    y_label: str = "Magnitude (dB)"
+    y_range: Optional[Tuple[float, float]] = None
+    markers: List[Tuple[float, str]] = field(default_factory=list)
+    hover_x: Callable[[float], str] = _fmt_freq
+    hover_value: Callable[[PlotCurve, float, float], str] = _fmt_eq_value
 
 
 def group_channel_curves(blob: EqBlob, freqs: Sequence[float], fs: float) -> List[PlotCurve]:
@@ -76,15 +110,50 @@ def group_channel_curves(blob: EqBlob, freqs: Sequence[float], fs: float) -> Lis
     return curves
 
 
-def _nice_step(span: float) -> float:
+def eq_plot_spec(blob: EqBlob, fs: float) -> PlotSpec:
+    """Plot setup for an EQ blob: per-channel magnitude responses."""
+    freqs = log_freqs(fs, n=400)
+    return PlotSpec(xs=freqs, curves=group_channel_curves(blob, freqs, fs))
+
+
+def _fmt_level(x: float) -> str:
+    return f"in {x:.1f} dBFS"
+
+
+def _fmt_drc_value(_cv: PlotCurve, x: float, y: float) -> str:
+    return f"out {y:.1f} dBFS, gain {y - x:+.1f} dB"
+
+
+def drc_plot_spec(blob: DrcBlob) -> PlotSpec:
+    """Plot setup for a DRC blob: static curve with a 1:1 reference line."""
+    x_lo = min(-90.0, 10.0 * math.floor((blob.db_threshold - 20.0) / 10.0))
+    n = int(round(-x_lo / 0.25))
+    xs = [x_lo + 0.25 * i for i in range(n + 1)]
+    ys = static_curve_db(blob, xs)
+    label = "DRC output peak level" if blob.enabled else "DRC disabled: pass-through"
+    curves = [PlotCurve(label=label, db=ys), PlotCurve(label="1:1", db=list(xs), reference=True)]
+    y_lo = 10.0 * math.floor(min(min(ys), x_lo) / 10.0)
+    y_hi = 10.0 * math.ceil(max(max(ys), 0.0) / 10.0)
+    markers: List[Tuple[float, str]] = []
+    if blob.enabled:
+        markers = [(blob.db_threshold, "threshold"), (blob.db_threshold + blob.db_knee, "knee end")]
+    return PlotSpec(
+        xs=xs, curves=curves, x_log=False,
+        x_label="Input peak level (dBFS)", y_label="Output peak level (dBFS)",
+        y_range=(y_lo, y_hi), markers=markers,
+        hover_x=_fmt_level, hover_value=_fmt_drc_value,
+    )
+
+
+def _nice_step(span: float, max_ticks: int = 8) -> float:
     for s in (1, 2, 3, 5, 10, 20, 30, 50, 100):
-        if span / s <= 8:
+        if span / s <= max_ticks:
             return float(s)
     return 200.0
 
 
-class EqResponsePlot(Gtk.DrawingArea):
-    """Magnitude response plot on a log frequency axis with hover readout."""
+class BlobPlot(Gtk.DrawingArea):
+    """XY plot (log or linear x axis) with legend, markers and hover readout."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -92,19 +161,20 @@ class EqResponsePlot(Gtk.DrawingArea):
         self.set_content_height(360)
         self.set_hexpand(True)
         self.set_vexpand(True)
-        self.freqs: List[float] = []
-        self.curves: List[PlotCurve] = []
+        self.spec: Optional[PlotSpec] = None
         self._hover_x: Optional[float] = None
-        self._plot_rect = (0.0, 0.0, 1.0, 1.0)
         self.set_draw_func(self._on_draw)
         motion = Gtk.EventControllerMotion()
         motion.connect("motion", self._on_motion)
         motion.connect("leave", self._on_leave)
         self.add_controller(motion)
 
-    def set_curves(self, freqs: List[float], curves: List[PlotCurve]) -> None:
-        self.freqs = freqs
-        self.curves = curves
+    @property
+    def curves(self) -> List[PlotCurve]:
+        return self.spec.curves if self.spec else []
+
+    def set_spec(self, spec: PlotSpec) -> None:
+        self.spec = spec
         self.queue_draw()
 
     def _on_motion(self, _c: Gtk.EventControllerMotion, x: float, _y: float) -> None:
@@ -122,8 +192,10 @@ class EqResponsePlot(Gtk.DrawingArea):
         except Exception:
             return False
 
-    def _y_range(self) -> Tuple[float, float]:
-        vals = [v for cv in self.curves for v in cv.db if v > -150.0]
+    def _y_range(self, spec: PlotSpec) -> Tuple[float, float]:
+        if spec.y_range:
+            return spec.y_range
+        vals = [v for cv in spec.curves for v in cv.db if v > -150.0]
         if not vals:
             return -12.0, 12.0
         lo, hi = min(vals), max(vals)
@@ -140,32 +212,58 @@ class EqResponsePlot(Gtk.DrawingArea):
         series = _SERIES_DARK if dark else _SERIES_LIGHT
         cr.set_source_rgb(*_rgb(chrome["surface"]))
         cr.paint()
-        if not self.freqs or not self.curves:
+        spec = self.spec
+        if spec is None or not spec.xs or not spec.curves:
             return
+
+        # Series colors in fixed slot order; reference curves take none.
+        colors: List[Optional[str]] = []
+        slot = 0
+        for cv in spec.curves:
+            if cv.reference:
+                colors.append(None)
+            else:
+                colors.append(series[slot % len(series)])
+                slot += 1
 
         cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
         cr.set_font_size(11)
-        legend_h = 16 * len(self.curves) + 6
+        legend_h = 16 * len(spec.curves) + 6
         x0, y0 = 62.0, 12.0
         x1, y1 = width - 14.0, height - 44.0 - legend_h
         if x1 - x0 < 50 or y1 - y0 < 40:
             return
-        self._plot_rect = (x0, y0, x1, y1)
-        f_lo, f_hi = self.freqs[0], self.freqs[-1]
-        l_lo, l_hi = math.log10(f_lo), math.log10(f_hi)
-        d_lo, d_hi = self._y_range()
+        xa, xb = spec.xs[0], spec.xs[-1]
+        if spec.x_log:
+            ta, tb = math.log10(xa), math.log10(xb)
+        else:
+            ta, tb = xa, xb
+        d_lo, d_hi = self._y_range(spec)
 
-        def fx(f: float) -> float:
-            return x0 + (math.log10(f) - l_lo) / (l_hi - l_lo) * (x1 - x0)
+        def fx(v: float) -> float:
+            t = math.log10(v) if spec.x_log else v
+            return x0 + (t - ta) / (tb - ta) * (x1 - x0)
 
         def dy(d: float) -> float:
             d = min(max(d, d_lo), d_hi)
             return y1 - (d - d_lo) / (d_hi - d_lo) * (y1 - y0)
 
+        def vline(x: float, color: str) -> None:
+            cr.set_source_rgb(*_rgb(color))
+            cr.move_to(x, y0)
+            cr.line_to(x, y1)
+            cr.stroke()
+
+        def xtick_label(x: float, lbl: str) -> None:
+            ext = cr.text_extents(lbl)
+            cr.set_source_rgb(*_rgb(chrome["ink2"]))
+            cr.move_to(x - ext.x_advance / 2, y1 + 15)
+            cr.show_text(lbl)
+
         # Grid and tick labels
         cr.set_line_width(1.0)
-        step = _nice_step(d_hi - d_lo)
-        d = d_lo
+        step = _nice_step(d_hi - d_lo, max_ticks=10)
+        d = math.ceil(d_lo / step - 1e-9) * step
         while d <= d_hi + 1e-9:
             y = round(dy(d)) + 0.5
             cr.set_source_rgb(*_rgb(chrome["grid"]))
@@ -178,89 +276,120 @@ class EqResponsePlot(Gtk.DrawingArea):
             cr.move_to(x0 - 6 - ext.x_advance, y + ext.height / 2)
             cr.show_text(lbl)
             d += step
-        decade = 10 ** math.floor(l_lo)
-        while decade <= f_hi:
-            for m in (1, 2, 5):
-                f = decade * m
-                if f < f_lo or f > f_hi:
-                    continue
-                x = round(fx(f)) + 0.5
-                cr.set_source_rgb(*_rgb(chrome["grid"]))
-                cr.move_to(x, y0)
-                cr.line_to(x, y1)
-                cr.stroke()
-                lbl = f"{f / 1000:g}k" if f >= 1000 else f"{f:g}"
-                ext = cr.text_extents(lbl)
-                cr.set_source_rgb(*_rgb(chrome["ink2"]))
-                cr.move_to(x - ext.x_advance / 2, y1 + 15)
-                cr.show_text(lbl)
-            decade *= 10
+        if spec.x_log:
+            decade = 10 ** math.floor(ta)
+            while decade <= xb:
+                for m in (1, 2, 5):
+                    f = decade * m
+                    if xa <= f <= xb:
+                        x = round(fx(f)) + 0.5
+                        vline(x, chrome["grid"])
+                        xtick_label(x, f"{f / 1000:g}k" if f >= 1000 else f"{f:g}")
+                decade *= 10
+        else:
+            xstep = _nice_step(xb - xa, max_ticks=10)
+            v = math.ceil(xa / xstep) * xstep
+            while v <= xb + 1e-9:
+                x = round(fx(v)) + 0.5
+                vline(x, chrome["grid"])
+                xtick_label(x, f"{v:g}")
+                v += xstep
         cr.set_source_rgb(*_rgb(chrome["axis"]))
         cr.rectangle(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1)
         cr.stroke()
         cr.set_source_rgb(*_rgb(chrome["ink2"]))
-        title = "Frequency (Hz)"
-        ext = cr.text_extents(title)
+        ext = cr.text_extents(spec.x_label)
         cr.move_to((x0 + x1 - ext.x_advance) / 2, y1 + 31)
-        cr.show_text(title)
-        title = "Magnitude (dB)"
-        ext = cr.text_extents(title)
+        cr.show_text(spec.x_label)
+        ext = cr.text_extents(spec.y_label)
         cr.save()
         cr.move_to(16, (y0 + y1 + ext.x_advance) / 2)
         cr.rotate(-math.pi / 2)
-        cr.show_text(title)
+        cr.show_text(spec.y_label)
         cr.restore()
 
-        # Curves (2 px lines, fixed slot order)
+        # Markers: dashed vertical hairlines with a label at the bottom
+        for mx, mlbl in spec.markers:
+            if not xa <= mx <= xb:
+                continue
+            x = round(fx(mx)) + 0.5
+            cr.save()
+            cr.set_dash([4.0, 3.0])
+            vline(x, chrome["ink2"])
+            cr.restore()
+            ext = cr.text_extents(mlbl)
+            cr.set_source_rgb(*_rgb(chrome["surface"]))
+            cr.rectangle(x + 3, y1 - 18, ext.x_advance + 4, 14)
+            cr.fill()
+            cr.set_source_rgb(*_rgb(chrome["ink2"]))
+            cr.move_to(x + 5, y1 - 7)
+            cr.show_text(mlbl)
+
+        # Curves: references first (thin dashed), then 2 px series lines
         cr.save()
         cr.rectangle(x0, y0, x1 - x0, y1 - y0)
         cr.clip()
-        cr.set_line_width(2.0)
         cr.set_line_join(cairo.LINE_JOIN_ROUND)
-        for i, cv in enumerate(self.curves):
-            cr.set_source_rgb(*_rgb(series[i % len(series)]))
-            for k, (f, v) in enumerate(zip(self.freqs, cv.db)):
+        order = [i for i, c in enumerate(colors) if c is None] + [i for i, c in enumerate(colors) if c]
+        for i in order:
+            cv = spec.curves[i]
+            cr.save()
+            if colors[i] is None:
+                cr.set_source_rgb(*_rgb(chrome["ink2"]))
+                cr.set_line_width(1.0)
+                cr.set_dash([6.0, 4.0])
+            else:
+                cr.set_source_rgb(*_rgb(colors[i]))
+                cr.set_line_width(2.0)
+            for k, (xv, v) in enumerate(zip(spec.xs, cv.db)):
                 if k == 0:
-                    cr.move_to(fx(f), dy(v))
+                    cr.move_to(fx(xv), dy(v))
                 else:
-                    cr.line_to(fx(f), dy(v))
+                    cr.line_to(fx(xv), dy(v))
             cr.stroke()
+            cr.restore()
         cr.restore()
 
-        # Legend: colored swatch + label in text ink
+        # Legend: swatch + label in text ink
         ly = y1 + 52
-        for i, cv in enumerate(self.curves):
-            cr.set_source_rgb(*_rgb(series[i % len(series)]))
-            cr.set_line_width(2.0)
+        for i, cv in enumerate(spec.curves):
+            cr.save()
+            if colors[i] is None:
+                cr.set_source_rgb(*_rgb(chrome["ink2"]))
+                cr.set_line_width(1.0)
+                cr.set_dash([6.0, 4.0])
+            else:
+                cr.set_source_rgb(*_rgb(colors[i]))
+                cr.set_line_width(2.0)
             cr.move_to(x0, ly + i * 16 - 4)
             cr.line_to(x0 + 18, ly + i * 16 - 4)
             cr.stroke()
+            cr.restore()
             cr.set_source_rgb(*_rgb(chrome["ink"]))
             cr.move_to(x0 + 24, ly + i * 16)
             cr.show_text(cv.label)
 
         # Hover crosshair and readout
         if self._hover_x is not None and x0 <= self._hover_x <= x1:
-            lf = l_lo + (self._hover_x - x0) / (x1 - x0) * (l_hi - l_lo)
-            f_h = 10 ** lf
-            k = min(range(len(self.freqs)), key=lambda j: abs(self.freqs[j] - f_h))
-            xh = round(fx(self.freqs[k])) + 0.5
-            cr.set_source_rgb(*_rgb(chrome["axis"]))
+            t = ta + (self._hover_x - x0) / (x1 - x0) * (tb - ta)
+            xv_h = 10 ** t if spec.x_log else t
+            k = min(range(len(spec.xs)), key=lambda j: abs(spec.xs[j] - xv_h))
+            xh = round(fx(spec.xs[k])) + 0.5
             cr.set_line_width(1.0)
-            cr.move_to(xh, y0)
-            cr.line_to(xh, y1)
-            cr.stroke()
-            lines = [f"{self.freqs[k]:.0f} Hz"]
-            for i, cv in enumerate(self.curves):
+            vline(xh, chrome["axis"])
+            lines: List[Tuple[Optional[str], str]] = [(None, spec.hover_x(spec.xs[k]))]
+            for i, cv in enumerate(spec.curves):
+                if colors[i] is None:
+                    continue
                 v = cv.db[k]
                 cr.set_source_rgb(*_rgb(chrome["surface"]))
                 cr.arc(xh, dy(v), 5.5, 0, 2 * math.pi)
                 cr.fill()
-                cr.set_source_rgb(*_rgb(series[i % len(series)]))
+                cr.set_source_rgb(*_rgb(colors[i]))
                 cr.arc(xh, dy(v), 4.0, 0, 2 * math.pi)
                 cr.fill()
-                lines.append(f"ch {cv.channels}: {v:+.2f} dB")
-            tw = max(cr.text_extents(t).x_advance for t in lines) + 16
+                lines.append((colors[i], spec.hover_value(cv, spec.xs[k], v)))
+            tw = max(cr.text_extents(t).x_advance for _c, t in lines) + 24
             th = 15 * len(lines) + 8
             bx = xh + 10 if xh + 10 + tw < x1 else xh - 10 - tw
             by = y0 + 6
@@ -269,18 +398,18 @@ class EqResponsePlot(Gtk.DrawingArea):
             cr.fill_preserve()
             cr.set_source_rgb(*_rgb(chrome["axis"]))
             cr.stroke()
-            for j, t in enumerate(lines):
-                if j > 0:
-                    cr.set_source_rgb(*_rgb(series[(j - 1) % len(series)]))
+            for j, (color, txt) in enumerate(lines):
+                if color:
+                    cr.set_source_rgb(*_rgb(color))
                     cr.rectangle(bx + 6, by + 6 + 15 * j, 6, 6)
                     cr.fill()
-                cr.set_source_rgb(*_rgb(chrome["ink"] if j else chrome["ink2"]))
-                cr.move_to(bx + (16 if j else 8), by + 15 + 15 * j - 2)
-                cr.show_text(t)
+                cr.set_source_rgb(*_rgb(chrome["ink"] if color else chrome["ink2"]))
+                cr.move_to(bx + (16 if color else 8), by + 15 + 15 * j - 2)
+                cr.show_text(txt)
 
 
-def describe_blob(blob: EqBlob) -> str:
-    """Multi-line text summary of a decoded blob (header, assignment, responses)."""
+def describe_eq_blob(blob: EqBlob) -> str:
+    """Multi-line text summary of a decoded EQ blob."""
     kind = "EQ FIR" if blob.kind == EQ_KIND_FIR else "EQ IIR"
     out = [
         f"{kind}: {blob.size} bytes, {blob.channels_in_config} channels, "
@@ -292,10 +421,42 @@ def describe_blob(blob: EqBlob) -> str:
     return "\n".join(out)
 
 
-class EqBlobWindow(Gtk.Window):
-    """Top-level window showing a decoded EQ blob and its channel responses."""
+def describe_drc_blob(blob: DrcBlob, fs: int) -> str:
+    """Multi-line text summary of a decoded DRC blob at sample rate ``fs``.
 
-    def __init__(self, parent: Optional[Gtk.Window], title: str, blob: EqBlob, fs: int = 48000) -> None:
+    The attack and release times are stored as frames computed for 48 kHz
+    by the tune, so they scale with the stream rate; the pre-delay is in
+    seconds and converted at the stream rate by the firmware.
+    """
+    zones = " / ".join(f"{v:.0f}" for v in blob.release_zone_ms(fs))
+    return "\n".join([
+        f"DRC: {'enabled' if blob.enabled else 'disabled (pass-through)'}, {blob.size} bytes",
+        f"threshold {blob.db_threshold:.1f} dB, knee {blob.db_knee:.1f} dB, ratio {blob.ratio:.1f}",
+        f"master gain {blob.master_gain_db:.2f} dB = post gain {blob.post_gain_db:.2f} dB"
+        f" + makeup {blob.makeup_gain_db:.2f} dB",
+        f"attack {blob.attack_ms(fs):.1f} ms, release zones {zones} ms (at {fs / 1000:g} kHz),"
+        f" pre-delay {1000.0 * blob.pre_delay_time:.1f} ms",
+    ])
+
+
+def describe_blob(blob: SofBlob, fs: int = 48000) -> str:
+    """Multi-line text summary of a decoded EQ or DRC blob."""
+    if isinstance(blob, DrcBlob):
+        return describe_drc_blob(blob, fs)
+    return describe_eq_blob(blob)
+
+
+def plot_spec_for(blob: SofBlob, fs: int) -> PlotSpec:
+    """Plot setup for a decoded EQ or DRC blob."""
+    if isinstance(blob, DrcBlob):
+        return drc_plot_spec(blob)
+    return eq_plot_spec(blob, fs)
+
+
+class BlobPlotWindow(Gtk.Window):
+    """Top-level window showing a decoded EQ or DRC blob and its plot."""
+
+    def __init__(self, parent: Optional[Gtk.Window], title: str, blob: SofBlob, fs: int = 48000) -> None:
         super().__init__(title=title)
         if parent is not None:
             self.set_transient_for(parent)
@@ -310,7 +471,7 @@ class EqBlobWindow(Gtk.Window):
         box.set_margin_bottom(8)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        self.info_lbl = info = Gtk.Label(label=describe_blob(blob), xalign=0.0)
+        self.info_lbl = info = Gtk.Label(label="", xalign=0.0)
         info.set_selectable(True)
         # Keep the text selectable with the mouse but do not let the label
         # take the focus: a focused selectable label gets all its text
@@ -343,7 +504,7 @@ class EqBlobWindow(Gtk.Window):
         self.live_row.set_visible(False)
         box.append(self.live_row)
 
-        self.plot = EqResponsePlot()
+        self.plot = BlobPlot()
         box.append(self.plot)
         self.set_child(box)
         self._update()
@@ -365,13 +526,12 @@ class EqBlobWindow(Gtk.Window):
             self._update()
 
     def _update(self) -> None:
-        freqs = log_freqs(self.fs, n=400)
-        self.plot.set_curves(freqs, group_channel_curves(self.blob, freqs, self.fs))
+        self.info_lbl.set_text(describe_blob(self.blob, self.fs))
+        self.plot.set_spec(plot_spec_for(self.blob, self.fs))
 
-    def set_blob(self, blob: EqBlob) -> None:
-        """Replace the shown blob and redraw the header text and curves."""
+    def set_blob(self, blob: SofBlob) -> None:
+        """Replace the shown blob and redraw the header text and plot."""
         self.blob = blob
-        self.info_lbl.set_text(describe_blob(blob))
         self._update()
 
     def follow_source(
@@ -448,7 +608,7 @@ class EqBlobWindow(Gtk.Window):
         if data == self._last_data:
             return False
         try:
-            blob = decode_eq_blob(data, self._name_hint)
+            blob = decode_sof_blob(data, self._name_hint)
         except (EqBlobError, ValueError) as exc:
             self._set_status(f"new blob not decodable: {exc}")
             self._last_data = data
