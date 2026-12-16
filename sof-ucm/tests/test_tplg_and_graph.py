@@ -86,6 +86,39 @@ numid=6,iface=CARD,name='Front Headphone Jack'
 """
 
 
+def is_sof_card(card: SoundCardInfo) -> bool:
+    """Return True for a SOF sound card, e.g. driver "sof-hda-dsp" or id "sofhdadsp"."""
+    return card.driver.lower().startswith("sof") or card.id.lower().startswith("sof")
+
+
+def order_cards_for_graph_test(cards: list) -> list:
+    """Order the cards to try for the local graph test, SOF cards first.
+
+    A SOF card has a topology, codecs and DAPM widgets, so its graph has both
+    PCM and Endpoint nodes. Other cards, e.g. a USB webcam with only a capture
+    PCM, can give a graph without endpoints. The order is otherwise kept.
+    """
+    return sorted(cards, key=lambda c: not is_sof_card(c))
+
+
+def select_local_graph_test_card(transport, cards: list):
+    """Discover the local cards and return (card, snapshot, graph) for the test.
+
+    The cards are tried in order_cards_for_graph_test() order, and the first
+    one with PCMs and a graph that has both PCM and Endpoint nodes is used.
+    Returns None if no card qualifies.
+    """
+    for card in order_cards_for_graph_test(cards):
+        snap = discover_machine_audio(transport, card.card_id)
+        if not snap.pcms:
+            continue
+        vm = build_end_to_end_graph(snap)
+        cats = {n.class_category for n in vm.nodes.values()}
+        if "PCM" in cats and "Endpoint" in cats:
+            return card, snap, vm
+    return None
+
+
 class TestGraphAndRender(unittest.TestCase):
     def test_parse_amixer_contents(self) -> None:
         kctls = parse_amixer_contents(SAMPLE_AMIXER)
@@ -171,15 +204,13 @@ class TestGraphAndRender(unittest.TestCase):
         cards = discover_cards(transport)
         if not cards:
             self.skipTest("No local ALSA sound cards found")
-        snap = None
-        for card in cards:
-            cand = discover_machine_audio(transport, card.card_id)
-            if cand.pcms:
-                snap = cand
-                break
-        if snap is None:
-            self.skipTest("No local ALSA card with PCM devices found")
-        vm = build_end_to_end_graph(snap)
+        sel = select_local_graph_test_card(transport, cards)
+        if sel is None:
+            self.skipTest("No local ALSA card with PCM and endpoint graph nodes found")
+        # A SOF card is tried first, another card is used if the SOF card
+        # graph has no PCM or Endpoint nodes, the order is tested in
+        # test_graph_test_card_order_prefers_sof()
+        _card, snap, vm = sel
         layout_end_to_end_graph(vm)
         self.assertGreater(len(vm.nodes), 0)
         pcm_nodes = [n for n in vm.nodes.values() if n.class_category == "PCM"]
@@ -204,6 +235,17 @@ class TestGraphAndRender(unittest.TestCase):
             r.vm = vm
             r.render_to_png(out_png, width=1400, height=800)
             self.assertTrue(os.path.isfile(out_png))
+
+    def test_graph_test_card_order_prefers_sof(self) -> None:
+        cards = [
+            SoundCardInfo(card_id=0, id="C920", driver="USB-Audio", name="HD Pro Webcam C920"),
+            SoundCardInfo(card_id=1, id="USB", driver="USB-Audio", name="Scarlett 8i6 USB"),
+            SoundCardInfo(card_id=2, id="sofhdadsp", driver="sof-hda-dsp", name="sof-hda-dsp"),
+        ]
+        self.assertEqual([c.card_id for c in order_cards_for_graph_test(cards)], [2, 0, 1])
+        self.assertFalse(is_sof_card(cards[0]))
+        self.assertTrue(is_sof_card(cards[2]))
+        self.assertTrue(is_sof_card(SoundCardInfo(card_id=3, id="sofsoundwire", driver="")))
 
     def test_columnar_layout_pcm_left_endpoints_right(self) -> None:
         snap = MachineAudioSnapshot(
