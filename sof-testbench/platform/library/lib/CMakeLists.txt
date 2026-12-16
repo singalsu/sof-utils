@@ -7,8 +7,5 @@ add_local_sources(sof
 	pm_runtime.c
 	memory.c
 	telemetry_sched.c
+	trace.c
 )
-
-if (CONFIG_TRACE)
-	add_local_sources(sof trace.c)
-endif()

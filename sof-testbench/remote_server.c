@@ -28,7 +28,7 @@
 #include <sof/audio/component.h>
 #include <sof/audio/buffer.h>
 #include <sof/ipc/topology.h>
-#include <sof/ipc/driver.h>
+#include <sof/kernel/ipc/driver.h>
 #include <sof/lib/cpu.h>
 #include <sof/list.h>
 #include <platform/lib/ll_schedule.h>

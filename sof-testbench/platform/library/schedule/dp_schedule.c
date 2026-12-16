@@ -157,11 +157,10 @@ static int scheduler_dp_task_shedule(void *data, struct task *task, uint64_t sta
 	return 0;
 }
 
-static void dp_scheduler_free(void *data, uint32_t flags)
+static void dp_scheduler_free(void *data)
 {
 	struct scheduler_dp_data *dp_sch = data;
 
-	(void)flags;
 	free(dp_sch);
 }
 
@@ -190,6 +189,7 @@ int scheduler_dp_task_init(struct task **task,
 			   const struct sof_uuid_entry *uid,
 			   const struct task_ops *ops,
 			   struct processing_module *mod,
+			   struct vregion *vreg,
 			   uint16_t core,
 			   size_t stack_size,
 			   uint32_t options)
@@ -201,6 +201,7 @@ int scheduler_dp_task_init(struct task **task,
 	struct task_dp_pdata *pdata;
 	int ret;
 
+	(void)vreg;
 	(void)stack_size;
 
 	task_memory = rzalloc(SOF_MEM_FLAG_USER, sizeof(*task_memory));

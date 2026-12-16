@@ -11,7 +11,7 @@
 #include <sof/audio/pipeline.h>
 #include <sof/audio/stream.h>
 #include <sof/lib/dai.h>
-#include <sof/ipc/driver.h>
+#include <sof/kernel/ipc/driver.h>
 #include <ipc/stream.h>
 #include <rtos/init.h>
 #include <rtos/clk.h>
@@ -820,8 +820,8 @@ static int file_free(struct processing_module *mod)
  * returns the number of bytes copied
  */
 static int file_process(struct processing_module *mod,
-			struct input_stream_buffer *input_buffers, int num_input_buffers,
-			struct output_stream_buffer *output_buffers, int num_output_buffers)
+			struct sof_source **sources, int num_of_sources,
+			struct sof_sink **sinks, int num_of_sinks)
 {
 	struct comp_dev *dev = mod->dev;
 	struct file_comp_data *cd = get_file_comp_data(module_get_private_data(mod));
@@ -854,10 +854,12 @@ static int file_process(struct processing_module *mod,
 		void *first_wptr;
 		size_t bytes_produced;
 
-		/* read PCM samples from file into first consumer buffer */
+		/* read PCM samples from file into first consumer buffer. A buffer
+		 * shared with a consumer on another core is not locked, as in
+		 * SOF there is one producer and one consumer per buffer, and the
+		 * written data is written back from cache for the consumer.
+		 */
 		buffer = comp_dev_get_first_data_consumer(dev);
-		comp_dev_for_each_consumer(dev, next_buf)
-			comp_buffer_shared_lock(next_buf);
 		sink = &buffer->stream;
 		frames = audio_stream_get_free_frames(sink);
 		frames = MIN(frames, cd->max_frames);
@@ -890,23 +892,23 @@ static int file_process(struct processing_module *mod,
 				src_ptr = audio_stream_wrap(sink, src_ptr + chunk);
 				dst_ptr = audio_stream_wrap(nsink, dst_ptr + chunk);
 			}
+			buffer_stream_writeback(next_buf, bytes_produced);
 			comp_update_buffer_produce(next_buf, bytes_produced);
 		}
+		buffer_stream_writeback(buffer, bytes_produced);
 		comp_update_buffer_produce(buffer, bytes_produced);
-		comp_dev_for_each_consumer(dev, next_buf)
-			comp_buffer_shared_unlock(next_buf);
 		break;
 	}
 	case FILE_WRITE:
 		/* write PCM samples into file */
 		buffer = comp_dev_get_first_data_producer(dev);
-		comp_buffer_shared_lock(buffer);
 		source = &buffer->stream;
 		frames = audio_stream_get_avail_frames(source);
 		frames = MIN(frames, cd->max_frames);
+		/* data from a producer on another core is invalidated from cache */
+		buffer_stream_invalidate(buffer, audio_stream_frame_bytes(source) * frames);
 		samples = cd->file_func(cd, NULL, source, frames);
 		comp_update_buffer_consume(buffer, audio_stream_sample_bytes(source) * samples);
-		comp_buffer_shared_unlock(buffer);
 		if (samples > 0 && cd->fs.wfh)
 			fflush(cd->fs.wfh);
 		break;
@@ -1043,7 +1045,7 @@ static struct module_endpoint_ops file_endpoint_ops = {
 static const struct module_interface file_interface = {
 	.init = file_init,
 	.prepare = file_prepare,
-	.process_audio_stream = file_process,
+	.process = file_process,
 	.reset = file_reset,
 	.free = file_free,
 	.endpoint_ops = &file_endpoint_ops,

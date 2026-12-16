@@ -108,6 +108,9 @@ target_include_directories(${testbench} PRIVATE
 	${CMAKE_CURRENT_SOURCE_DIR}/arch/host/posix/include
 	${SOF_SRC_DIR}/src/audio
 )
+if(EXISTS "${SOF_SRC_DIR}/src/kernel/include")
+	target_include_directories(${testbench} PRIVATE ${SOF_SRC_DIR}/src/kernel/include)
+endif()
 
 # Configuration time, make copy
 configure_file(${default_asoc_h} ${CMAKE_CURRENT_BINARY_DIR}/include/alsa/sound/asoc.h)
