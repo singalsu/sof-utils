@@ -20,6 +20,10 @@
   - **New UCM Wizard**: Auto-generates a UCM2 profile by tracing PCM-to-endpoint paths in the live graph.
   - **Record → UCM**: Dragging sliders/toggles on the canvas records `cset` steps into the selected device's `EnableSequence`.
   - **Validate & Test (`alsaucm`)**: Stages edits in a temporary `ALSA_CONFIG_UCM2` directory and tests them live without overwriting system files.
+- **SOF EQ IIR / EQ FIR Blob Decoder & Response Plot**:
+  - Decodes EQ IIR and EQ FIR configuration blobs like the SOF Octave tools `sof_eq_iir_blob_decode.m` and `sof_eq_fir_blob_decode.m`: header, per-channel `assign_response`, IIR biquads (Q2.30 coefficients, shift, Q2.14 gain, parallel branches as in the firmware) and FIR taps (Q1.15 with output shift).
+  - Plots the magnitude response of each audio channel on a log frequency axis, with channels that share a response merged into one curve, bypassed channels shown at 0 dB, a selectable sample rate and a hover readout.
+  - Sources: the **Decode & Plot EQ Blob** button of a live EQ bytes kcontrol (read with `sof-ctl`, which must be installed on the target), the **EQ** button of a UCM `cset-tlv` step with a literal blob path, and **EQ Blob…** for a local `.bin` or sof-ctl `.txt` file.
 
 ---
 

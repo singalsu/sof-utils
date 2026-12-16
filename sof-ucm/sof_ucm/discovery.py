@@ -1103,6 +1103,26 @@ def set_kcontrol_value(
     return False, err.strip() or out.strip() or f"amixer failed (rc={rc})"
 
 
+def read_kcontrol_blob(
+    transport: Transport,
+    card_id: int,
+    kctl: KcontrolInfo,
+) -> Tuple[bool, str]:
+    """Read a bytes kcontrol blob with sof-ctl.
+
+    Returns ``(True, csv_text)`` with the sof-ctl output (``[tag, size]`` +
+    SOF ABI header + payload as decimal CSV) or ``(False, error_message)``.
+    """
+    cmd = f"sof-ctl -D hw:{int(card_id)} -n {int(kctl.numid)}"
+    rc, out, err = transport.run(cmd, timeout=6.0)
+    csv = [ln for ln in out.splitlines() if re.fullmatch(r"\s*-?\d[\d,\s\-]*", ln)]
+    if rc == 0 and csv:
+        return True, "\n".join(csv)
+    if rc == 127:
+        return False, "sof-ctl not found on the target (install SOF tools)"
+    return False, err.strip() or out.strip() or f"sof-ctl failed (rc={rc})"
+
+
 def query_pcm_hw_params(transport: Transport, card_id: int, pcm: PcmDeviceInfo) -> PcmDeviceInfo:
     """Query detailed hw_params capabilities for a single PCM via aplay/arecord --dump-hw-params."""
     tool = "arecord" if pcm.direction == "capture" else "aplay"

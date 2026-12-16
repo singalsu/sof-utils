@@ -125,6 +125,16 @@ class TestEqBlobDecode(unittest.TestCase):
         got = magnitude_db(response_at(blob.responses[0], [1000.0], FS))[0]
         self.assertAlmostEqual(got, 20 * math.log10(2.0), places=4)
 
+    def test_silent_response_is_labelled(self):
+        try:
+            from sof_ucm.eq_plot import group_channel_curves
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 not available")
+        blob = decode_eq_blob(to_bin(wrap_blob(fir_payload([-1, 0], [(0, [0, 0, 0])]))), "FIR")
+        labels = [c.label for c in group_channel_curves(blob, [100.0, 1000.0], FS)]
+        self.assertEqual(labels[0], "ch 0: bypass")
+        self.assertTrue(labels[1].endswith("silent (all-zero response)"), labels[1])
+
     def test_undefined_response_is_rejected(self):
         unity = biquad_words([1.0, 0.0, 0.0], [1.0, 0.0, 0.0])
         with self.assertRaises(EqBlobError):
@@ -246,6 +256,70 @@ class TestEqBlobDecode(unittest.TestCase):
         self.assertIsNone(cset_tlv_eq_blob("cset-tlv", "name='${var:Iir}' ${var:EndpointIirBlob}"))
         self.assertIsNone(cset_tlv_eq_blob("cset", "name='EQ IIR' 1"))
 
+
+class TestEqPlotWidget(unittest.TestCase):
+    def test_window_builds_curves(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            from gi.repository import Gdk, Gtk
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 not available")
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest("no display")
+        from sof_ucm.eq_plot import EqBlobWindow
+
+        payload = iir_payload([0, 0, -1], [(1, [biquad_words(B1, A1)])])
+        blob = decode_eq_blob(to_bin(wrap_blob(payload)), "IIR")
+        win = EqBlobWindow(None, "test", blob, fs=16000)
+        labels = [c.label for c in win.plot.curves]
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(labels[0].startswith("ch 0,1: resp 0"))
+        self.assertEqual(labels[1], "ch 2: bypass")
+        win.destroy()
+
+
+
+class TestInspectorPlot(unittest.TestCase):
+    def test_plot_uses_the_edited_path(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            from gi.repository import Gdk, Gtk
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 not available")
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest("no display")
+        from sof_ucm.model import UcmProfile, UcmSequenceCmd
+        from sof_ucm.right_inspector import RightUcmInspector
+
+        plotted = []
+        insp = RightUcmInspector(on_plot_eq_blob_file=lambda path, ctl: plotted.append(path))
+        prof = UcmProfile(boot_seq=[UcmSequenceCmd(
+            "cset-tlv", "name='EQIIR1.0 eq_iir_bytes' /blobs/eq_iir/a.bin")])
+        insp.show_ucm_target(prof, "boot", "", "")
+
+        def widgets(w):
+            c = w.get_first_child()
+            while c is not None:
+                yield c
+                yield from widgets(c)
+                c = c.get_next_sibling()
+
+        entries = [w for w in widgets(insp.ucm_editor_box) if isinstance(w, Gtk.Entry)
+                   and "a.bin" in w.get_text()]
+        button = [w for w in widgets(insp.ucm_editor_box) if isinstance(w, Gtk.Button)
+                  and w.get_label() == "EQ"][0]
+        # Edited but not saved with Enter: the shown path is plotted
+        entries[0].set_text("name='EQIIR1.0 eq_iir_bytes' /blobs/eq_iir/b.bin")
+        button.emit("clicked")
+        self.assertEqual(plotted, ["/blobs/eq_iir/b.bin"])
+        entries[0].set_text("name='EQIIR1.0 eq_iir_bytes' ${var}/b.bin")
+        button.emit("clicked")
+        self.assertEqual(len(plotted), 1)
+        self.assertTrue(entries[0].has_css_class("error"))
 
 if __name__ == "__main__":
     unittest.main()
