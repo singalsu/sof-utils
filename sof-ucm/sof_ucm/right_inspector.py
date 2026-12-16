@@ -790,7 +790,7 @@ class RightUcmInspector(Gtk.Box):
 
             if is_plottable_bytes_kcontrol(k) and self.on_plot_blob_kcontrol:
                 plot_btn = Gtk.Button(label="Decode & Plot Blob")
-                plot_btn.set_tooltip_text("Read the blob with sof-ctl and plot the EQ responses or the DRC curve")
+                plot_btn.set_tooltip_text("Read the blob with sof-ctl and plot the EQ responses, DRC curve or TDFB beam patterns")
                 plot_btn.connect("clicked", lambda _b: self.on_plot_blob_kcontrol(k))
                 self.live_kctl_box.append(plot_btn)
 

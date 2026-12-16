@@ -156,8 +156,10 @@ class TestDrcBlob(unittest.TestCase):
             KcontrolInfo(numid=1, name="Dmic0 Capture DRC bytes", ctl_type="BYTES")))
         self.assertTrue(is_plottable_bytes_kcontrol(
             KcontrolInfo(numid=2, name="DMIC0 Capture IIR Eq", ctl_type="BYTES")))
-        self.assertFalse(is_plottable_bytes_kcontrol(
+        self.assertTrue(is_plottable_bytes_kcontrol(
             KcontrolInfo(numid=3, name="Dmic0 Capture TDFB bytes", ctl_type="BYTES")))
+        self.assertFalse(is_plottable_bytes_kcontrol(
+            KcontrolInfo(numid=5, name="Dmic0 Capture TDFB angle set enum", ctl_type="ENUMERATED")))
         self.assertFalse(is_plottable_bytes_kcontrol(
             KcontrolInfo(numid=4, name="DRC switch", ctl_type="BOOLEAN")))
         self.assertEqual(
