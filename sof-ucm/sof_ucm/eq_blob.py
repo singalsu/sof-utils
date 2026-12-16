@@ -216,34 +216,6 @@ def detect_kind(payload: Sequence[int], name_hint: str = "") -> Optional[str]:
     return None
 
 
-def is_eq_bytes_kcontrol(kctl: object) -> bool:
-    """True for a BYTES kcontrol whose name marks it as EQ IIR or EQ FIR."""
-    if getattr(kctl, "ctl_type", "") != "BYTES":
-        return False
-    up = name_tags(str(getattr(kctl, "name", "")))
-    return ("IIR" in up) != ("FIR" in up)
-
-
-def cset_tlv_eq_blob(cmd: str, arg: str) -> Optional[Tuple[str, str]]:
-    """Return ``(control_name, blob_path)`` for a UCM EQ ``cset-tlv`` step.
-
-    Only steps with a literal blob path and an EQ IIR / FIR control name
-    qualify; paths with unexpanded ``${...}`` variables are skipped.
-    """
-    if cmd != "cset-tlv":
-        return None
-    ref = parse_cset_tlv_arg(arg)
-    if ref is None:
-        return None
-    ctl, path = ref
-    if "${" in path or "${" in ctl:
-        return None
-    up = name_tags(ctl)
-    if ("IIR" in up) == ("FIR" in up):
-        return None
-    return ctl, path
-
-
 # ---------------------------------------------------------------------------
 # Decoders
 # ---------------------------------------------------------------------------

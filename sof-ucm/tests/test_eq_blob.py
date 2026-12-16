@@ -16,16 +16,13 @@ from sof_ucm.eq_blob import (  # noqa: E402
     SOF_IPC3_ABI_MAGIC,
     EqBlobError,
     channel_magnitudes_db,
-    cset_tlv_eq_blob,
     decode_eq_blob,
     detect_kind,
-    is_eq_bytes_kcontrol,
     log_freqs,
     magnitude_db,
     name_tags,
     response_at,
 )
-from sof_ucm.model import KcontrolInfo  # noqa: E402
 
 FS = 48000.0
 
@@ -127,7 +124,7 @@ class TestEqBlobDecode(unittest.TestCase):
 
     def test_silent_response_is_labelled(self):
         try:
-            from sof_ucm.eq_plot import group_channel_curves
+            from sof_ucm.blob_plot import group_channel_curves
         except (ImportError, ValueError):
             self.skipTest("GTK4 not available")
         blob = decode_eq_blob(to_bin(wrap_blob(fir_payload([-1, 0], [(0, [0, 0, 0])]))), "FIR")
@@ -232,29 +229,10 @@ class TestEqBlobDecode(unittest.TestCase):
         with self.assertRaises(EqBlobError):
             decode_eq_blob(to_bin(fir), "FIR")
 
-    def test_cset_tlv_element_selector(self):
-        self.assertEqual(
-            cset_tlv_eq_blob("cset-tlv", "iface=MIXER,name='EQIIR1.0 eqiir_coef_1' "
-                                         "/blobs/eq_iir/flat.bin"),
-            ("EQIIR1.0 eqiir_coef_1", "/blobs/eq_iir/flat.bin"))
-        self.assertEqual(
-            cset_tlv_eq_blob("cset-tlv", "\"name='Post Mixer Speaker IIR bytes'\" '/b/eq_iir/x.bin'"),
-            ("Post Mixer Speaker IIR bytes", "/b/eq_iir/x.bin"))
-        self.assertIsNone(cset_tlv_eq_blob("cset-tlv", "name='EQIIR1.0 IIR bytes"))
-
     def test_helpers(self):
         f = log_freqs(48000, n=10)
         self.assertEqual(len(f), 10)
         self.assertLess(f[-1], 24000)
-        self.assertTrue(is_eq_bytes_kcontrol(KcontrolInfo(numid=1, name="DMIC0 Capture IIR Eq",
-                                                          ctl_type="BYTES")))
-        self.assertFalse(is_eq_bytes_kcontrol(KcontrolInfo(numid=2, name="Dmic0 Capture DRC bytes",
-                                                           ctl_type="BYTES")))
-        self.assertEqual(
-            cset_tlv_eq_blob("cset-tlv", "name='EQIIR1.0 IIR bytes' /blobs/eq_iir/flat.bin"),
-            ("EQIIR1.0 IIR bytes", "/blobs/eq_iir/flat.bin"))
-        self.assertIsNone(cset_tlv_eq_blob("cset-tlv", "name='${var:Iir}' ${var:EndpointIirBlob}"))
-        self.assertIsNone(cset_tlv_eq_blob("cset", "name='EQ IIR' 1"))
 
 
 class TestEqPlotWidget(unittest.TestCase):
@@ -268,11 +246,11 @@ class TestEqPlotWidget(unittest.TestCase):
             self.skipTest("GTK4 not available")
         if not Gtk.init_check() or Gdk.Display.get_default() is None:
             self.skipTest("no display")
-        from sof_ucm.eq_plot import EqBlobWindow
+        from sof_ucm.blob_plot import BlobPlotWindow
 
         payload = iir_payload([0, 0, -1], [(1, [biquad_words(B1, A1)])])
         blob = decode_eq_blob(to_bin(wrap_blob(payload)), "IIR")
-        win = EqBlobWindow(None, "test", blob, fs=16000)
+        win = BlobPlotWindow(None, "test", blob, fs=16000)
         labels = [c.label for c in win.plot.curves]
         self.assertEqual(len(labels), 2)
         self.assertTrue(labels[0].startswith("ch 0,1: resp 0"))
@@ -290,12 +268,12 @@ class TestEqPlotWidget(unittest.TestCase):
         if not Gtk.init_check() or Gdk.Display.get_default() is None:
             self.skipTest("no display")
         import time
-        from sof_ucm.eq_plot import EqBlobWindow
+        from sof_ucm.blob_plot import BlobPlotWindow
 
         first = to_csv(wrap_blob(iir_payload([0, 0], [(1, [biquad_words(B1, A1)])])))
         second = to_csv(wrap_blob(iir_payload([0, -1], [(1, [biquad_words(B1, A1, gain=0.5)])])))
         state = {"data": first}
-        win = EqBlobWindow(None, "IIR", decode_eq_blob(first, "IIR"))
+        win = BlobPlotWindow(None, "IIR", decode_eq_blob(first, "IIR"))
         win.present()
         win.follow_source(lambda: (True, state["data"].decode()), first, "IIR", interval_ms=200)
         db_before = win.plot.curves[0].db[0]
@@ -345,7 +323,7 @@ class TestInspectorPlot(unittest.TestCase):
         from sof_ucm.right_inspector import RightUcmInspector
 
         plotted = []
-        insp = RightUcmInspector(on_plot_eq_blob_file=lambda path, ctl: plotted.append(path))
+        insp = RightUcmInspector(on_plot_blob_file=lambda path, ctl: plotted.append(path))
         prof = UcmProfile(boot_seq=[UcmSequenceCmd(
             "cset-tlv", "name='EQIIR1.0 eq_iir_bytes' /blobs/eq_iir/a.bin")])
         insp.show_ucm_target(prof, "boot", "", "")
@@ -360,7 +338,7 @@ class TestInspectorPlot(unittest.TestCase):
         entries = [w for w in widgets(insp.ucm_editor_box) if isinstance(w, Gtk.Entry)
                    and "a.bin" in w.get_text()]
         button = [w for w in widgets(insp.ucm_editor_box) if isinstance(w, Gtk.Button)
-                  and w.get_label() == "EQ"][0]
+                  and w.get_label() == "Plot"][0]
         # Edited but not saved with Enter: the shown path is plotted
         entries[0].set_text("name='EQIIR1.0 eq_iir_bytes' /blobs/eq_iir/b.bin")
         button.emit("clicked")

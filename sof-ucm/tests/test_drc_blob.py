@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Unit tests for the SOF DRC blob decoder."""
+"""Unit tests for the SOF DRC blob decoder and the common blob entry points."""
 
 import math
 import os
@@ -16,7 +16,15 @@ from sof_ucm.drc_blob import (  # noqa: E402
     decode_drc_blob,
     static_curve_db,
 )
-from sof_ucm.eq_blob import SOF_ABI_MAGIC, EqBlobError  # noqa: E402
+from sof_ucm.eq_blob import SOF_ABI_MAGIC, EqBlob, EqBlobError  # noqa: E402
+from sof_ucm.model import KcontrolInfo  # noqa: E402
+from sof_ucm.sof_blob import (  # noqa: E402
+    blob_kind_from_name,
+    cset_tlv_blob_ref,
+    cset_tlv_name_hint,
+    decode_sof_blob,
+    is_plottable_bytes_kcontrol,
+)
 
 FS = 48000
 
@@ -139,6 +147,87 @@ class TestDrcBlob(unittest.TestCase):
         bad[1] = 1
         with self.assertRaises(EqBlobError):
             decode_drc_blob(wrap(bad))
+
+    def test_csv_and_dispatch_without_name(self):
+        payload = make_drc_payload()
+        csv = (",".join(str(w & 0xFFFFFFFF) for w in [3, 4 * (len(payload) + 8)]
+                        + [SOF_ABI_MAGIC, 0, 4 * len(payload), 0x0301A000, 0, 0, 0, 0] + payload)).encode()
+        self.assertIsInstance(decode_sof_blob(csv), DrcBlob)
+        self.assertIsInstance(decode_sof_blob(wrap(payload), "Dmic0 Capture DRC bytes"), DrcBlob)
+
+    def test_eq_blob_still_dispatches_to_eq(self):
+        iir = [0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+        iir[0] = 4 * len(iir)
+        self.assertIsInstance(decode_sof_blob(wrap(iir), "EQIIR1.0 IIR bytes"), EqBlob)
+        self.assertIsInstance(decode_sof_blob(wrap(iir)), EqBlob)
+
+    def test_name_helpers(self):
+        self.assertEqual(blob_kind_from_name("Dmic0 Capture DRC bytes"), "drc")
+        self.assertEqual(blob_kind_from_name("DMIC0 Capture IIR Eq"), "iir")
+        self.assertEqual(blob_kind_from_name("/blobs/eq_fir/pass.bin"), "fir")
+        self.assertEqual(blob_kind_from_name("EQFIR bytes"), "fir")
+        self.assertIsNone(blob_kind_from_name("Master Playback Volume"))
+        self.assertTrue(is_plottable_bytes_kcontrol(
+            KcontrolInfo(numid=1, name="Dmic0 Capture DRC bytes", ctl_type="BYTES")))
+        self.assertTrue(is_plottable_bytes_kcontrol(
+            KcontrolInfo(numid=2, name="DMIC0 Capture IIR Eq", ctl_type="BYTES")))
+        self.assertFalse(is_plottable_bytes_kcontrol(
+            KcontrolInfo(numid=3, name="Dmic0 Capture TDFB bytes", ctl_type="BYTES")))
+        self.assertFalse(is_plottable_bytes_kcontrol(
+            KcontrolInfo(numid=4, name="DRC switch", ctl_type="BOOLEAN")))
+        self.assertEqual(
+            cset_tlv_blob_ref("cset-tlv", "name='EQIIR1.0 IIR bytes' /blobs/eq_iir/flat.bin"),
+            ("EQIIR1.0 IIR bytes", "/blobs/eq_iir/flat.bin"))
+        self.assertEqual(
+            cset_tlv_blob_ref("cset-tlv", "name='Post Mixer DRC bytes' /blobs/drc/speaker_default.bin"),
+            ("Post Mixer DRC bytes", "/blobs/drc/speaker_default.bin"))
+        self.assertIsNone(cset_tlv_blob_ref("cset-tlv", "name='${var:Iir}' ${var:EndpointIirBlob}"))
+        self.assertIsNone(cset_tlv_blob_ref("cset", "name='EQ IIR' 1"))
+        # A control name without a type tag, the path names the type
+        self.assertEqual(
+            cset_tlv_blob_ref("cset-tlv", "name='DSP coefficients' /blobs/eq_iir/flat.bin"),
+            ("DSP coefficients", "/blobs/eq_iir/flat.bin"))
+        self.assertIsNone(cset_tlv_blob_ref("cset-tlv", "name='DSP coefficients' /blobs/x.bin"))
+        self.assertEqual(blob_kind_from_name(
+            cset_tlv_name_hint("DSP coefficients", "/blobs/eq_iir/flat.bin")), "iir")
+        self.assertEqual(cset_tlv_name_hint("Post Mixer DRC bytes", "/b/eq_iir/x.bin"),
+                         "Post Mixer DRC bytes")
+
+    def test_cset_tlv_element_selector_and_firmware_path(self):
+        self.assertEqual(
+            cset_tlv_blob_ref("cset-tlv", "iface=MIXER,name='EQIIR1.0 eqiir_coef_1' "
+                                          "/blobs/eq_iir/flat.bin"),
+            ("EQIIR1.0 eqiir_coef_1", "/blobs/eq_iir/flat.bin"))
+        self.assertEqual(
+            cset_tlv_blob_ref("cset-tlv", "\"name='Post Mixer DRC bytes'\" '/b/drc/x.bin'"),
+            ("Post Mixer DRC bytes", "/b/drc/x.bin"))
+        self.assertIsNone(cset_tlv_blob_ref("cset-tlv", "name='EQIIR1.0 IIR bytes"))
+        self.assertEqual(blob_kind_from_name("/lib/firmware/intel/sof-ipc4/drc_speaker.bin"), "drc")
+        self.assertIsNone(blob_kind_from_name("/lib/firmware/intel/sof-ipc4/speaker.bin"))
+
+
+class TestDrcPlotWindow(unittest.TestCase):
+    def test_drc_window_curve_and_markers(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            from gi.repository import Gdk, Gtk
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 not available")
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest("no display")
+        from sof_ucm.blob_plot import BlobPlotWindow
+
+        d = decode_drc_blob(wrap(make_drc_payload()))
+        win = BlobPlotWindow(None, "DRC", d, fs=16000)
+        spec = win.plot.spec
+        self.assertFalse(spec.x_log)
+        self.assertEqual([c.reference for c in spec.curves], [False, True])
+        self.assertEqual([m[1] for m in spec.markers], ["threshold", "knee end"])
+        self.assertEqual(spec.xs[-1], 0.0)
+        self.assertIn("attack 9.0 ms", win.info_lbl.get_text())
+        win.destroy()
 
 
 if __name__ == "__main__":
