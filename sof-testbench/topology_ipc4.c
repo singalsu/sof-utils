@@ -82,7 +82,7 @@ static int tb_ipc_message(void *mailbox, size_t bytes)
 
 	/* reply is copied back to mailbox */
 	memcpy(ipc->comp_data, mailbox, bytes);
-	ipc_cmd(mailbox);
+	tb_ipc_cmd(mailbox);
 	memcpy(mailbox, ipc->comp_data, bytes);
 
 	return 0;

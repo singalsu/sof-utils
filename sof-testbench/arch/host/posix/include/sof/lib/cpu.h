@@ -55,7 +55,7 @@ static inline bool cpu_is_primary(int id)
 static inline bool cpu_is_me(int id)
 {
 #if CONFIG_LIBRARY
-	return true;
+	return host_cpu_is_me(id);
 #else
 	return id == cpu_get_id();
 #endif
