@@ -204,6 +204,39 @@ class TestEqPlotWidget(unittest.TestCase):
         self.assertEqual(labels[1], "ch 2: bypass")
         win.destroy()
 
+    def test_follow_source_redraws_on_change(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            from gi.repository import Gdk, GLib, Gtk
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 not available")
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest("no display")
+        import time
+        from sof_ucm.eq_plot import EqBlobWindow
+
+        first = to_csv(wrap_blob(iir_payload([0, 0], [(1, [biquad_words(B1, A1)])])))
+        second = to_csv(wrap_blob(iir_payload([0, -1], [(1, [biquad_words(B1, A1, gain=0.5)])])))
+        state = {"data": first}
+        win = EqBlobWindow(None, "IIR", decode_eq_blob(first, "IIR"))
+        win.present()
+        win.follow_source(lambda: (True, state["data"].decode()), first, "IIR", interval_ms=200)
+        db_before = win.plot.curves[0].db[0]
+        state["data"] = second
+        ctx = GLib.MainContext.default()
+        end = time.monotonic() + 3.0
+        while time.monotonic() < end and len(win.plot.curves) < 2:
+            ctx.iteration(False)
+            time.sleep(0.01)
+        self.assertEqual(len(win.plot.curves), 2)
+        self.assertAlmostEqual(win.plot.curves[0].db[0], db_before - 20 * math.log10(2.0), places=3)
+        self.assertTrue(win.live_status.get_text().startswith("updated"))
+        win.close()
+        self.assertEqual(win._timer_id, 0)
+        win.destroy()
+
 
 if __name__ == "__main__":
     unittest.main()

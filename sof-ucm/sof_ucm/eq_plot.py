@@ -4,19 +4,23 @@
 from __future__ import annotations
 
 import math
+import threading
+import time
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 import cairo
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk  # noqa: E402
+from gi.repository import GLib, Gtk  # noqa: E402
 
 from .eq_blob import (  # noqa: E402
     EQ_KIND_FIR,
     EqBlob,
+    EqBlobError,
     channel_magnitudes_db,
+    decode_eq_blob,
     log_freqs,
 )
 
@@ -306,7 +310,7 @@ class EqBlobWindow(Gtk.Window):
         box.set_margin_bottom(8)
 
         top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-        info = Gtk.Label(label=describe_blob(blob), xalign=0.0)
+        self.info_lbl = info = Gtk.Label(label=describe_blob(blob), xalign=0.0)
         info.set_selectable(True)
         # Keep the text selectable with the mouse but do not let the label
         # take the focus: a focused selectable label gets all its text
@@ -326,10 +330,33 @@ class EqBlobWindow(Gtk.Window):
         top.append(self.rate_combo)
         box.append(top)
 
+        # Live reload row, shown only when a blob reader is attached
+        self.live_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        self.live_chk = Gtk.CheckButton(label="Follow control")
+        self.live_chk.set_tooltip_text("Re-read the bytes control periodically and redraw when the blob changes")
+        self.live_chk.set_active(True)
+        self.live_chk.connect("toggled", self._on_live_toggled)
+        self.live_row.append(self.live_chk)
+        self.live_status = Gtk.Label(label="", xalign=0.0)
+        self.live_status.set_hexpand(True)
+        self.live_row.append(self.live_status)
+        self.live_row.set_visible(False)
+        box.append(self.live_row)
+
         self.plot = EqResponsePlot()
         box.append(self.plot)
         self.set_child(box)
         self._update()
+
+        self._reader: Optional[Callable[[], Tuple[bool, str]]] = None
+        self._name_hint = ""
+        self._last_data: Optional[bytes] = None
+        self._interval_ms = 1000
+        self._timer_id = 0
+        self._busy = False
+        self._closed = False
+        self.connect("close-request", self._on_close_request)
+        self.connect("destroy", lambda _w: self._on_close_request(self))
 
     def _on_rate_changed(self, combo: Gtk.ComboBoxText) -> None:
         rid = combo.get_active_id()
@@ -340,3 +367,93 @@ class EqBlobWindow(Gtk.Window):
     def _update(self) -> None:
         freqs = log_freqs(self.fs, n=400)
         self.plot.set_curves(freqs, group_channel_curves(self.blob, freqs, self.fs))
+
+    def set_blob(self, blob: EqBlob) -> None:
+        """Replace the shown blob and redraw the header text and curves."""
+        self.blob = blob
+        self.info_lbl.set_text(describe_blob(blob))
+        self._update()
+
+    def follow_source(
+        self,
+        reader: Callable[[], Tuple[bool, str]],
+        data: bytes,
+        name_hint: str,
+        interval_ms: int = 1000,
+    ) -> None:
+        """Poll ``reader`` and redraw when the blob content changes.
+
+        ``reader`` runs in a worker thread and returns ``(ok, text)`` like
+        ``read_kcontrol_blob()``; ``data`` is the content already shown.
+        Bytes kcontrol writes do not raise ALSA control events, so the
+        control is polled while the window is open.
+        """
+        self._reader = reader
+        self._last_data = data
+        self._name_hint = name_hint
+        self._interval_ms = max(200, interval_ms)
+        self.live_row.set_visible(True)
+        self._set_status("following, no change yet")
+        self._start_timer()
+
+    def _set_status(self, msg: str) -> None:
+        self.live_status.set_text(msg)
+
+    def _start_timer(self) -> None:
+        if not self._timer_id and self._reader and not self._closed:
+            self._timer_id = GLib.timeout_add(self._interval_ms, self._on_poll)
+
+    def _stop_timer(self) -> None:
+        if self._timer_id:
+            GLib.source_remove(self._timer_id)
+            self._timer_id = 0
+
+    def _on_live_toggled(self, chk: Gtk.CheckButton) -> None:
+        if chk.get_active():
+            self._set_status("following")
+            self._start_timer()
+        else:
+            self._stop_timer()
+            self._set_status("paused")
+
+    def _on_close_request(self, _w: Gtk.Window) -> bool:
+        self._closed = True
+        self._stop_timer()
+        return False
+
+    def _on_poll(self) -> bool:
+        if self._closed or not self._reader:
+            self._timer_id = 0
+            return False
+        if self._busy:
+            return True
+        self._busy = True
+        reader = self._reader
+
+        def worker() -> None:
+            ok, txt = reader()
+            GLib.idle_add(self._on_poll_result, ok, txt)
+
+        threading.Thread(target=worker, daemon=True).start()
+        return True
+
+    def _on_poll_result(self, ok: bool, txt: str) -> bool:
+        self._busy = False
+        if self._closed:
+            return False
+        if not ok:
+            self._set_status(f"read failed: {txt}")
+            return False
+        data = txt.encode("ascii", errors="replace")
+        if data == self._last_data:
+            return False
+        try:
+            blob = decode_eq_blob(data, self._name_hint)
+        except (EqBlobError, ValueError) as exc:
+            self._set_status(f"new blob not decodable: {exc}")
+            self._last_data = data
+            return False
+        self._last_data = data
+        self.set_blob(blob)
+        self._set_status("updated " + time.strftime("%H:%M:%S"))
+        return False
