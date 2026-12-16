@@ -39,6 +39,23 @@ static const struct sof_topology_token ipc4_comp_tokens[] = {
 		offsetof(struct ipc4_base_module_cfg, cpc)},
 };
 
+/*
+ * Component domain tokens of topology2 include/common/tokens.conf. The SOF
+ * firmware tokens.h does not define them, the host driver uses them.
+ */
+#ifndef SOF_TKN_COMP_SCHED_DOMAIN
+#define SOF_TKN_COMP_SCHED_DOMAIN		418
+#endif
+#ifndef SOF_TKN_COMP_DOMAIN_ID
+#define SOF_TKN_COMP_DOMAIN_ID			419
+#endif
+#ifndef SOF_TKN_COMP_STACK_BYTES
+#define SOF_TKN_COMP_STACK_BYTES		420
+#endif
+#ifndef SOF_TKN_COMP_HEAP_BYTES
+#define SOF_TKN_COMP_HEAP_BYTES			421
+#endif
+
 static const struct sof_topology_token ipc4_comp_sched_domain_tokens[] = {
 	{SOF_TKN_COMP_SCHED_DOMAIN, SND_SOC_TPLG_TUPLE_TYPE_STRING, tplg_token_get_comp_domain,
 		offsetof(struct tplg_comp_info, proc_domain)},
