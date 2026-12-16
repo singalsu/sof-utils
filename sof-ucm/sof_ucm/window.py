@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import tempfile
 import threading
+from struct import error as struct_error
 from typing import Dict, List, Optional, Set, Tuple
 
 import gi
@@ -28,6 +29,7 @@ from .discovery import (
     discover_machine_audio,
     probe_live_audio_state,
     run_alsaucm_command,
+    read_kcontrol_blob,
     set_kcontrol_value,
 )
 from .graph_builder import (
@@ -36,6 +38,8 @@ from .graph_builder import (
     build_end_to_end_graph,
     trace_reachable_from_node,
 )
+from .eq_blob import EqBlobError, decode_eq_blob
+from .eq_plot import EqBlobWindow
 from .graph_canvas import UcmGraphCanvas
 from .layout import layout_end_to_end_graph
 from .left_panes import LeftUcmPanel
@@ -256,6 +260,11 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         ucm_dir_btn.connect("clicked", self._on_choose_ucm_dir_clicked)
         tbar.append(ucm_dir_btn)
 
+        eq_blob_btn = Gtk.Button(label="EQ Blob…")
+        eq_blob_btn.set_tooltip_text("Decode and plot a local EQ IIR / FIR blob (.bin or sof-ctl .txt)")
+        eq_blob_btn.connect("clicked", self._on_open_eq_blob_clicked)
+        tbar.append(eq_blob_btn)
+
         mirror_chk = Gtk.CheckButton(label="Mirror Capture")
         mirror_chk.set_tooltip_text("Render capture pipelines right-to-left like sof-builder")
         mirror_chk.connect("toggled", self._on_mirror_toggled)
@@ -394,6 +403,8 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
             on_stop_pcm_audio=self._on_stop_pcm_audio,
             on_update_playback_params=self._on_update_playback_params,
             on_focus_node=self._on_inventory_node_selected,
+            on_plot_eq_kcontrol=self._on_plot_eq_kcontrol,
+            on_plot_eq_blob_file=self._on_plot_eq_blob_file,
         )
         right_frame = Gtk.Frame()
         right_frame.add_css_class("high-level-panel")
@@ -1319,3 +1330,73 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         if folder and folder.get_path():
             self.ucm_root_dir = folder.get_path()
             self._refresh_current_card()
+
+    # -----------------------------------------------------------------
+    # EQ IIR / FIR blob decode and response plot
+    # -----------------------------------------------------------------
+    def _show_eq_blob(self, data: bytes, title: str, name_hint: str) -> None:
+        try:
+            blob = decode_eq_blob(data, name_hint)
+        except (EqBlobError, ValueError, struct_error) as exc:
+            self.append_log(f"[ERR] EQ blob {title}: {exc}")
+            return
+        win = EqBlobWindow(self, title, blob)
+        win.present()
+        self.append_log(f"[INFO] Decoded {blob.kind.upper()} blob {title}")
+
+    def _on_plot_eq_kcontrol(self, kctl: KcontrolInfo) -> None:
+        if not self.snap or not self.snap.card:
+            return
+        transport = self.transport
+        cid = self.snap.card.card_id
+
+        def worker() -> None:
+            ok, txt = read_kcontrol_blob(transport, cid, kctl)
+
+            def finish() -> bool:
+                if ok:
+                    self._show_eq_blob(txt.encode("ascii"), kctl.name, kctl.name)
+                else:
+                    self.append_log(f"[ERR] {kctl.name}: {txt}")
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_plot_eq_blob_file(self, path: str, ctl_name: str) -> None:
+        transport = self.transport
+
+        def worker() -> None:
+            data = transport.read_bytes(path)
+
+            def finish() -> bool:
+                if data is None:
+                    self.append_log(f"[ERR] Cannot read EQ blob {path} on {transport.label}")
+                else:
+                    self._show_eq_blob(data, os.path.basename(path), f"{ctl_name} {os.path.basename(path)}")
+                return False
+
+            GLib.idle_add(finish)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_open_eq_blob_clicked(self, _btn: Gtk.Button) -> None:
+        dlg = Gtk.FileDialog()
+        dlg.set_title("Select EQ IIR / FIR Blob (.bin or .txt)")
+        dlg.open(self, None, self._on_eq_blob_chosen)
+
+    def _on_eq_blob_chosen(self, dlg: Gtk.FileDialog, res: object) -> None:
+        try:
+            f = dlg.open_finish(res)
+        except Exception:
+            return
+        path = f.get_path() if f else None
+        if not path:
+            return
+        data = LocalTransport().read_bytes(path)
+        if data is None:
+            self.append_log(f"[ERR] Cannot read {path}")
+            return
+        # Directory names such as eq_iir / eq_fir help the type detection.
+        self._show_eq_blob(data, os.path.basename(path), path)

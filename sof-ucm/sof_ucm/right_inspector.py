@@ -21,6 +21,7 @@ from .audio_io import (
     PcmAudioConfig,
     VuMeterSnapshot,
 )
+from .eq_blob import cset_tlv_eq_blob, is_eq_bytes_kcontrol
 from .model import (
     GraphNode,
     KcontrolInfo,
@@ -239,6 +240,8 @@ class RightUcmInspector(Gtk.Box):
         on_stop_pcm_audio: Optional[Callable[[], None]] = None,
         on_update_playback_params: Optional[Callable[[float, float], None]] = None,
         on_focus_node: Optional[Callable[[str], None]] = None,
+        on_plot_eq_kcontrol: Optional[Callable[[KcontrolInfo], None]] = None,
+        on_plot_eq_blob_file: Optional[Callable[[str, str], None]] = None,
     ):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         self.set_size_request(340, -1)
@@ -253,6 +256,8 @@ class RightUcmInspector(Gtk.Box):
         self.on_stop_pcm_audio = on_stop_pcm_audio
         self.on_update_playback_params = on_update_playback_params
         self.on_focus_node = on_focus_node
+        self.on_plot_eq_kcontrol = on_plot_eq_kcontrol
+        self.on_plot_eq_blob_file = on_plot_eq_blob_file
 
         self.profile: Optional[UcmProfile] = None
         self.active_verb_name: str = ""
@@ -664,6 +669,25 @@ class RightUcmInspector(Gtk.Box):
             a_ent.connect("activate", _save)
             c_ent.connect("activate", _save)
 
+            blob_ref = cset_tlv_eq_blob(cmd.cmd, cmd.arg)
+            if blob_ref and self.on_plot_eq_blob_file:
+                plot_b = Gtk.Button(label="EQ")
+                plot_b.add_css_class("flat")
+                plot_b.set_tooltip_text(f"Decode and plot the EQ blob {blob_ref[1]}")
+
+                def _plot(_b: Gtk.Button, ce: Gtk.Entry = c_ent, ae: Gtk.Entry = a_ent) -> None:
+                    # The entries as shown, also if an edit is not saved yet
+                    ref = cset_tlv_eq_blob(ce.get_text().strip(), ae.get_text().strip())
+                    if ref is None:
+                        ae.add_css_class("error")
+                        return
+                    ae.remove_css_class("error")
+                    if self.on_plot_eq_blob_file:
+                        self.on_plot_eq_blob_file(ref[1], ref[0])
+
+                plot_b.connect("clicked", _plot)
+                row.append(plot_b)
+
             del_b = Gtk.Button(label="✕")
             del_b.add_css_class("flat")
 
@@ -769,6 +793,12 @@ class RightUcmInspector(Gtk.Box):
             if k.tlv_str:
                 self.node_store.append(None, ["TLV Scale", k.tlv_str])
             self.node_store.append(None, ["Current Value", k.formatted_value()])
+
+            if is_eq_bytes_kcontrol(k) and self.on_plot_eq_kcontrol:
+                eq_btn = Gtk.Button(label="Decode & Plot EQ Blob")
+                eq_btn.set_tooltip_text("Read the blob with sof-ctl and plot the channel responses")
+                eq_btn.connect("clicked", lambda _b: self.on_plot_eq_kcontrol(k))
+                self.live_kctl_box.append(eq_btn)
 
             if k.writable and self.on_kcontrol_set:
                 lbl = Gtk.Label(label="Live Kcontrol Adjust:", xalign=0.0)
