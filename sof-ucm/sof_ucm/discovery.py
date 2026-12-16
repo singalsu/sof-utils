@@ -8,7 +8,7 @@ import os
 import re
 import shlex
 import subprocess
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from .model import (
     DapmComponentInfo,
@@ -57,6 +57,10 @@ class Transport:
 
     def read_bytes(self, path: str) -> Optional[bytes]:
         raise NotImplementedError
+
+    def read_many(self, paths: List[str]) -> Dict[str, Optional[bytes]]:
+        """Read several files, ``{path: content or None}``."""
+        return {p: self.read_bytes(p) for p in paths}
 
     def list_dir(self, path: str) -> List[str]:
         raise NotImplementedError
@@ -237,6 +241,30 @@ class SshTransport(Transport):
             return base64.b64decode("".join(out.split()))
         except Exception:
             return None
+
+    def read_many(self, paths: List[str], batch: int = 40) -> Dict[str, Optional[bytes]]:
+        """Read several files with one ssh command per ``batch`` files
+        instead of one round trip per file."""
+        res: Dict[str, Optional[bytes]] = {p: None for p in paths}
+        for i in range(0, len(paths), batch):
+            part = paths[i:i + batch]
+            cmd = ("for f in " + " ".join(shlex.quote(p) for p in part) + "; do "
+                   'echo "@@FILE@@$f"; base64 -w0 "$f" 2>/dev/null || base64 "$f" 2>/dev/null; '
+                   "echo; done")
+            _rc, out, _ = self.run(cmd, timeout=60.0)
+            cur: Optional[str] = None
+            chunks: List[str] = []
+            for ln in out.splitlines() + ["@@FILE@@"]:
+                if ln.startswith("@@FILE@@"):
+                    if cur in res and chunks:
+                        try:
+                            res[cur] = base64.b64decode("".join(chunks))
+                        except Exception:
+                            pass
+                    cur, chunks = ln[len("@@FILE@@"):], []
+                else:
+                    chunks.append(ln.strip())
+        return res
 
     def list_dir(self, path: str) -> List[str]:
         rc, out, _ = self.run(f"ls -1 {shlex.quote(path)} 2>/dev/null", timeout=8.0)
@@ -595,7 +623,19 @@ def _parse_dpcm_state_text(fe_name: str, content: str) -> List[DpcmLinkInfo]:
 # Full Machine Audio Discovery
 # ---------------------------------------------------------------------------
 
-def _detect_tplg_path(transport: Transport, card: SoundCardInfo, dmesg_out: str) -> str:
+def _detect_tplg_path(
+    transport: Transport,
+    card: SoundCardInfo,
+    dmesg_out: str,
+    live_ctl_names: Optional[Set[str]] = None,
+) -> Tuple[str, str]:
+    """Find the topology file the kernel loaded for the card.
+
+    Returns ``(path, how)``. The kernel log line ``loading topology:`` is
+    authoritative. Without it (no log access) the candidate SOF topologies
+    are parsed and the one whose kcontrol names best match the live card
+    controls is chosen, so a guess does not silently drop modules.
+    """
     for line in reversed(dmesg_out.splitlines()):
         if "loading topology:" in line.lower():
             idx = line.lower().find("loading topology:")
@@ -604,27 +644,44 @@ def _detect_tplg_path(transport: Transport, card: SoundCardInfo, dmesg_out: str)
                 for p in (cand, f"/lib/firmware/{cand}", f"/vendor/firmware/{cand}"):
                     rc, _, _ = transport.run(f"test -r {shlex.quote(p)}", timeout=4.0)
                     if rc == 0:
-                        return p
+                        return p, "kernel log"
 
     # Fallback search by card driver / SOF topology dirs
-    if "sof" in card.driver.lower() or "sof" in card.longname.lower():
-        rc, out, _ = transport.run(
-            "ls -1 /lib/firmware/intel/sof-ipc4-tplg/*.tplg /lib/firmware/intel/sof-tplg/*.tplg "
-            "/vendor/firmware/intel/sof-ipc4-tplg/*.tplg 2>/dev/null | head -n 40",
-            timeout=5.0,
-        )
-        files = [ln.strip() for ln in out.splitlines() if ln.strip()]
-        if files:
-            # Prefer exact driver/card name match if present
-            for f in files:
-                bn = os.path.basename(f).lower()
-                if card.driver.lower().replace("-dsp", "") in bn:
-                    return f
-            for f in files:
-                if "sof-hda-generic.tplg" in f:
-                    return f
-            return files[0]
-    return ""
+    if "sof" not in card.driver.lower() and "sof" not in card.longname.lower():
+        return "", ""
+    _rc, out, _ = transport.run(
+        "ls -1 /lib/firmware/intel/sof-ipc4-tplg/*.tplg /lib/firmware/intel/sof-tplg/*.tplg "
+        "/vendor/firmware/intel/sof-ipc4-tplg/*.tplg 2>/dev/null",
+        timeout=5.0,
+    )
+    files = [ln.strip() for ln in out.splitlines() if ln.strip()]
+    if not files:
+        return "", ""
+    hint = card.driver.lower().replace("-dsp", "")
+    named = [f for f in files if hint and hint in os.path.basename(f).lower()]
+    cands = named or files
+    if live_ctl_names:
+        # Score every topology, a cut list could miss the loaded one. A
+        # driver name match only breaks ties.
+        best: Optional[Tuple[int, int, int, str]] = None
+        named_set = set(named)
+        for f, data in transport.read_many(files).items():
+            if not data:
+                continue
+            try:
+                names = {k.name for k in parse_tplg_bytes(data, source_path=f).kcontrols}
+            except Exception:
+                continue
+            score = (len(names & live_ctl_names), -len(names - live_ctl_names),
+                     int(f in named_set), f)
+            if best is None or score[:3] > best[:3]:
+                best = score
+        if best is not None and best[0] > 0:
+            return best[3], "best kcontrol name match (no kernel log access)"
+    for f in cands:
+        if "sof-hda-generic.tplg" in f:
+            return f, "guess (no kernel log access)"
+    return cands[0], "guess (no kernel log access)"
 
 
 def _parse_pcm_blocks(pcm_section: str, card_id: int) -> List[PcmDeviceInfo]:
@@ -819,6 +876,10 @@ def discover_machine_audio(
 
     # Single batched shell probe for PCMs, amixer, dmesg, and debugfs DAPM
     sudo_pfx = "sudo -n " if use_sudo_debugfs else ""
+    # Try unprivileged dmesg first, sudo only as a fallback
+    dmesg_cmd = "dmesg 2>/dev/null"
+    if use_sudo_debugfs:
+        dmesg_cmd = "(dmesg 2>/dev/null || sudo -n dmesg 2>/dev/null)"
     probe = f"""
 echo '===PCMS==='
 for pdir in /proc/asound/card{card_id}/pcm[0-9]*[pc]; do
@@ -840,7 +901,8 @@ for cf in /proc/asound/card{card_id}/codec#[0-9]*; do
   cat "$cf" 2>/dev/null
 done
 echo '===DMESG==='
-dmesg 2>/dev/null | grep -i 'loading topology:' | tail -n 5
+# dmesg is root-only with kernel.dmesg_restrict=1, the journal usually not
+({dmesg_cmd}; journalctl -k -b --no-pager -o cat 2>/dev/null) | grep -i 'loading topology:' | tail -n 5
 echo '===ASOC_LIST==='
 for root in /sys/kernel/debug/asoc /d/asoc; do
   if {sudo_pfx}test -r "$root" 2>/dev/null; then
@@ -867,7 +929,13 @@ done
     snap.hda_codecs = _parse_codecs_section(sections.get("CODECS", ""))
 
     # Topology resolution & parsing
-    tplg_path = tplg_override or _detect_tplg_path(transport, card, sections.get("DMESG", ""))
+    if tplg_override:
+        tplg_path = tplg_override
+    else:
+        tplg_path, how = _detect_tplg_path(
+            transport, card, sections.get("DMESG", ""), set(snap.kcontrols_by_name))
+        if tplg_path and how != "kernel log":
+            snap.warnings.append(f"Topology {tplg_path} selected by {how}")
     if tplg_path:
         card.tplg_path = tplg_path
         tplg_bytes: Optional[bytes] = None
