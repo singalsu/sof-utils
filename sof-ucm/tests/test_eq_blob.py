@@ -182,5 +182,28 @@ class TestEqBlobDecode(unittest.TestCase):
         self.assertIsNone(cset_tlv_eq_blob("cset", "name='EQ IIR' 1"))
 
 
+class TestEqPlotWidget(unittest.TestCase):
+    def test_window_builds_curves(self):
+        try:
+            import gi
+            gi.require_version("Gtk", "4.0")
+            gi.require_version("Gdk", "4.0")
+            from gi.repository import Gdk, Gtk
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 not available")
+        if not Gtk.init_check() or Gdk.Display.get_default() is None:
+            self.skipTest("no display")
+        from sof_ucm.eq_plot import EqBlobWindow
+
+        payload = iir_payload([0, 0, -1], [(1, [biquad_words(B1, A1)])])
+        blob = decode_eq_blob(to_bin(wrap_blob(payload)), "IIR")
+        win = EqBlobWindow(None, "test", blob, fs=16000)
+        labels = [c.label for c in win.plot.curves]
+        self.assertEqual(len(labels), 2)
+        self.assertTrue(labels[0].startswith("ch 0,1: resp 0"))
+        self.assertEqual(labels[1], "ch 2: bypass")
+        win.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()
