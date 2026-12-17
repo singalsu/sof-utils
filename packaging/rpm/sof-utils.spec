@@ -62,6 +62,7 @@ rm -rf %{buildroot}
 %{_datadir}/sof-utils/
 %{_datadir}/applications/org.thesofproject.SofBuilder.desktop
 %{_datadir}/applications/org.thesofproject.SofUcm.desktop
+%{_datadir}/applications/org.thesofproject.SofEq.desktop
 %{_datadir}/applications/org.thesofproject.SofTop.desktop
 %{_datadir}/doc/sof-utils/
 %if 0%{?with_testbench}

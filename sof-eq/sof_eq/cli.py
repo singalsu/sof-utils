@@ -68,6 +68,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--product", help="DMI product_name (default: read from the device)")
 
     p = sub.add_parser("selftest", help="check the MLS analysis with a simulated response")
+
+    p = sub.add_parser("gui", help="start the GTK4 user interface")
+    p.add_argument("--ssh", metavar="USER@HOST", help="measure a device over SSH")
+    p.add_argument("--dir", default="sof_eq_data", help="data directory (default: sof_eq_data)")
+    p.add_argument("--no-detect", action="store_true", help="do not detect the devices at start")
+    p.add_argument("meas", nargs="*", help="measurement text files to load")
     return ap
 
 
@@ -183,6 +189,9 @@ def main(argv: Optional[List[str]] = None) -> int:
             return cmd_design(args, [txt], None if args.no_plots else args.dir)
         if args.cmd == "selftest":
             return cmd_selftest()
+        if args.cmd == "gui":
+            from .gui import run_gui
+            return run_gui(args.ssh, args.dir, args.meas, not args.no_detect)
     except (OSError, RuntimeError, ValueError) as e:
         print(f"sof-eq: error: {e}", file=sys.stderr)
         return 1

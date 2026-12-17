@@ -1,0 +1,783 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""GTK4 user interface of sof-eq in the sof-ucm style.
+
+The header bar selects the target (local or SSH) and runs the device
+detection, the measurement, the design and the export. The left panel has
+the device names, the measurement settings, the measurements to average
+and the design options. The center shows the plots and the log, the right
+panel the design summary and the live EQ controls for listening tests.
+Long operations run in worker threads that report back to the GTK main
+loop with GLib.idle_add().
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import traceback
+from typing import Callable, List, Optional
+
+import gi
+import numpy as np
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+from . import devices, measure, mls, prep  # noqa: E402
+from .generate import (DesignResult, FirOptions, clip_summary, design_blobs,  # noqa: E402
+                       load_measurement, write_outputs)
+from .levy_sm import LevySmOptions  # noqa: E402
+from .plot import PlotSpec, design_specs, draw_plot, measurement_spec, save_png  # noqa: E402
+from .target import Target  # noqa: E402
+from .ucm_conf import UCM_BLOB_ROOT, blob_base_name  # noqa: E402
+
+APP_ID = "org.thesofproject.SofEq"
+
+APP_CSS = """
+window {
+    background-color: #10131a;
+    color: #e2e8f0;
+}
+.heading {
+    font-weight: bold;
+    color: #93c5fd;
+}
+.high-level-panel {
+    border: 2px solid #475569;
+    border-radius: 6px;
+    background-color: #141821;
+}
+.high-level-panel > border {
+    border: none;
+}
+.sub-panel-frame, frame {
+    border: 1px solid #334155;
+    border-radius: 4px;
+}
+frame > border {
+    border: none;
+}
+paned > separator {
+    background-color: #334155;
+    min-width: 5px;
+    min-height: 5px;
+}
+paned > separator:hover {
+    background-color: #60a5fa;
+}
+textview {
+    background-color: #0f1219;
+    color: #cbd5e1;
+    font-size: 11px;
+}
+.warning-text {
+    color: #fbbf24;
+}
+"""
+
+REC_FORMATS = ["S16_LE", "S32_LE", "S24_LE"]
+PLOT_TABS = [("measurement", "Measurement"), ("target_vs_achieved", "Target vs. achieved"),
+             ("equalized", "Equalized"), ("difference", "Difference")]
+
+
+class PlotArea(Gtk.DrawingArea):
+    """Frequency response plot with a hover readout."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.spec: Optional[PlotSpec] = None
+        self._hover_x: Optional[float] = None
+        self.set_hexpand(True)
+        self.set_vexpand(True)
+        self.set_content_width(480)
+        self.set_content_height(320)
+        self.set_draw_func(self._on_draw)
+        motion = Gtk.EventControllerMotion()
+        motion.connect("motion", self._on_motion)
+        motion.connect("leave", self._on_leave)
+        self.add_controller(motion)
+
+    def set_spec(self, spec: Optional[PlotSpec]) -> None:
+        """Show ``spec``, None for an empty plot."""
+        self.spec = spec
+        self.queue_draw()
+
+    def _on_motion(self, _c, x: float, _y: float) -> None:
+        self._hover_x = x
+        self.queue_draw()
+
+    def _on_leave(self, _c) -> None:
+        self._hover_x = None
+        self.queue_draw()
+
+    def _on_draw(self, _area, cr, width: int, height: int) -> None:
+        draw_plot(cr, width, height, self.spec, dark=True, hover_x=self._hover_x)
+        if self.spec is None:
+            cr.set_source_rgb(0.6, 0.6, 0.6)
+            cr.set_font_size(13)
+            msg = "No data yet: measure, or add measurement files"
+            ext = cr.text_extents(msg)
+            cr.move_to((width - ext.x_advance) / 2, height / 2)
+            cr.show_text(msg)
+
+
+def _heading(text: str) -> Gtk.Label:
+    lbl = Gtk.Label(label=text, xalign=0)
+    lbl.add_css_class("heading")
+    lbl.set_margin_top(10)
+    return lbl
+
+
+def _spin(lo: float, hi: float, step: float, value: float, digits: int = 0) -> Gtk.SpinButton:
+    sb = Gtk.SpinButton.new_with_range(lo, hi, step)
+    sb.set_digits(digits)
+    sb.set_value(value)
+    return sb
+
+
+class SofEqWindow(Gtk.ApplicationWindow):
+    """Main window of sof-eq."""
+
+    def __init__(self, app: Gtk.Application, ssh: Optional[str] = None,
+                 data_dir: str = "sof_eq_data", meas_files: Optional[List[str]] = None) -> None:
+        super().__init__(application=app, title="SOF EQ")
+        self.set_default_size(1500, 900)
+        self.detection: Optional[devices.Detection] = None
+        self.design: Optional[DesignResult] = None
+        self.meas_rows: List[tuple] = []
+        self.busy = False
+        self._build_header(ssh)
+        self._build_body(data_dir)
+        for fn in meas_files or []:
+            self.add_measurement(fn, checked=True)
+        self._update_buttons()
+
+    # ------------------------------------------------------------------ UI
+
+    def _build_header(self, ssh: Optional[str]) -> None:
+        hbar = Gtk.HeaderBar()
+        self.set_titlebar(hbar)
+        hbar.pack_start(Gtk.Label(label="Target:"))
+        self.ssh_entry = Gtk.Entry(placeholder_text="local, or user@host for SSH")
+        self.ssh_entry.set_width_chars(22)
+        if ssh:
+            self.ssh_entry.set_text(ssh)
+        hbar.pack_start(self.ssh_entry)
+        self.detect_btn = Gtk.Button(label="Detect")
+        self.detect_btn.set_tooltip_text("List the PCMs, pick the speaker and the microphone and "
+                                         "read the DMI names of the target")
+        self.detect_btn.connect("clicked", lambda _b: self.on_detect())
+        hbar.pack_start(self.detect_btn)
+        self.measure_btn = Gtk.Button(label="Measure")
+        self.measure_btn.add_css_class("suggested-action")
+        self.measure_btn.set_tooltip_text("Play the MLS from each speaker channel and capture it")
+        self.measure_btn.connect("clicked", lambda _b: self.on_measure())
+        hbar.pack_start(self.measure_btn)
+        self.design_btn = Gtk.Button(label="Design EQ")
+        self.design_btn.set_tooltip_text("Design the EQ from the checked measurements")
+        self.design_btn.connect("clicked", lambda _b: self.on_design())
+        hbar.pack_start(self.design_btn)
+        self.spinner = Gtk.Spinner()
+        hbar.pack_end(self.spinner)
+        self.export_btn = Gtk.Button(label="Export UCM…")
+        self.export_btn.set_tooltip_text("Write the UCM2 blobs, product configuration, sof-ctl "
+                                         "blobs and plots into a folder")
+        self.export_btn.connect("clicked", lambda _b: self.on_export())
+        hbar.pack_end(self.export_btn)
+
+    def _build_body(self, data_dir: str) -> None:
+        outer = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        self.set_child(outer)
+        left = Gtk.Frame()
+        left.add_css_class("high-level-panel")
+        left.set_child(self._build_left(data_dir))
+        outer.set_start_child(left)
+        outer.set_resize_start_child(False)
+        outer.set_shrink_start_child(False)
+        inner = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
+        outer.set_end_child(inner)
+        center = Gtk.Frame()
+        center.add_css_class("high-level-panel")
+        center.set_child(self._build_center())
+        inner.set_start_child(center)
+        inner.set_resize_start_child(True)
+        right = Gtk.Frame()
+        right.add_css_class("high-level-panel")
+        right.set_child(self._build_right())
+        inner.set_end_child(right)
+        inner.set_resize_end_child(False)
+        inner.set_shrink_end_child(False)
+        outer.set_position(360)
+        inner.set_position(830)
+
+    def _grid_row(self, grid: Gtk.Grid, row: int, label: str, widget: Gtk.Widget) -> int:
+        grid.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
+        widget.set_hexpand(True)
+        grid.attach(widget, 1, row, 1, 1)
+        return row + 1
+
+    def _build_left(self, data_dir: str) -> Gtk.Widget:
+        grid = Gtk.Grid(column_spacing=8, row_spacing=4)
+        for m in ("start", "end", "top", "bottom"):
+            getattr(grid, f"set_margin_{m}")(10)
+        r = 0
+        grid.attach(_heading("Device"), 0, r, 2, 1)
+        r += 1
+        self.vendor_entry = Gtk.Entry(placeholder_text="DMI sys_vendor")
+        r = self._grid_row(grid, r, "Vendor", self.vendor_entry)
+        self.product_entry = Gtk.Entry(placeholder_text="DMI product_name")
+        r = self._grid_row(grid, r, "Product", self.product_entry)
+        self.endpoint_entry = Gtk.Entry(text="speaker")
+        r = self._grid_row(grid, r, "Endpoint", self.endpoint_entry)
+
+        grid.attach(_heading("Measurement"), 0, r, 2, 1)
+        r += 1
+        self.speaker_dd = Gtk.DropDown.new_from_strings(["(detect first)"])
+        r = self._grid_row(grid, r, "Speaker", self.speaker_dd)
+        self.mic_dd = Gtk.DropDown.new_from_strings(["(detect first)"])
+        r = self._grid_row(grid, r, "Microphone", self.mic_dd)
+        self.spk_ch_spin = _spin(1, 8, 1, 2)
+        r = self._grid_row(grid, r, "Speaker channels", self.spk_ch_spin)
+        self.mic_ch_spin = _spin(1, 8, 1, 1)
+        r = self._grid_row(grid, r, "Mic channels", self.mic_ch_spin)
+        self.fmt_dd = Gtk.DropDown.new_from_strings(REC_FORMATS)
+        r = self._grid_row(grid, r, "Capture format", self.fmt_dd)
+        cal_box = Gtk.Box(spacing=4)
+        self.cal_entry = Gtk.Entry(placeholder_text="none")
+        self.cal_entry.set_hexpand(True)
+        cal_btn = Gtk.Button(label="…")
+        cal_btn.connect("clicked", lambda _b: self._choose_file(self.cal_entry.set_text))
+        cal_box.append(self.cal_entry)
+        cal_box.append(cal_btn)
+        r = self._grid_row(grid, r, "Mic calibration", cal_box)
+        self.dir_entry = Gtk.Entry(text=data_dir)
+        r = self._grid_row(grid, r, "Data directory", self.dir_entry)
+        self.prep_check = Gtk.CheckButton(label="Prep: EQs pass-through, DRC/TDFB off", active=True)
+        self.prep_check.set_tooltip_text("Program pass-through EQ blobs and switch off the DRC, "
+                                         "MBDRC and TDFB of the speaker card before measuring. "
+                                         "Not restored, UCM sets them again when the device is "
+                                         "enabled.")
+        grid.attach(self.prep_check, 0, r, 2, 1)
+        r += 1
+
+        grid.attach(_heading("Measurements to average"), 0, r, 2, 1)
+        r += 1
+        self.meas_list = Gtk.ListBox()
+        self.meas_list.set_selection_mode(Gtk.SelectionMode.NONE)
+        sw = Gtk.ScrolledWindow(min_content_height=110)
+        sw.set_child(self.meas_list)
+        frame = Gtk.Frame()
+        frame.add_css_class("sub-panel-frame")
+        frame.set_child(sw)
+        grid.attach(frame, 0, r, 2, 1)
+        r += 1
+        bbox = Gtk.Box(spacing=4)
+        add_btn = Gtk.Button(label="Add files…")
+        add_btn.connect("clicked", lambda _b: self._choose_meas_files())
+        clr_btn = Gtk.Button(label="Clear")
+        clr_btn.connect("clicked", lambda _b: self.clear_measurements())
+        bbox.append(add_btn)
+        bbox.append(clr_btn)
+        grid.attach(bbox, 0, r, 2, 1)
+        r += 1
+
+        d = LevySmOptions()
+        f = FirOptions()
+        grid.attach(_heading("Design"), 0, r, 2, 1)
+        r += 1
+        self.nbq_spin = _spin(1, 7, 1, d.n_bq)
+        r = self._grid_row(grid, r, "Fitted IIR biquads", self.nbq_spin)
+        self.fmin_spin = _spin(50, 1000, 10, d.fmin)
+        r = self._grid_row(grid, r, "IIR fit from (Hz)", self.fmin_spin)
+        self.fmax_spin = _spin(2000, 20000, 100, d.fmax)
+        r = self._grid_row(grid, r, "IIR fit to (Hz)", self.fmax_spin)
+        self.boost_spin = _spin(0, 24, 1, d.max_boost)
+        r = self._grid_row(grid, r, "Max boost (dB)", self.boost_spin)
+        self.firlen_spin = _spin(15, 255, 2, f.length)
+        r = self._grid_row(grid, r, "FIR length", self.firlen_spin)
+        self.firmin_spin = _spin(100, 2000, 10, f.fmin)
+        r = self._grid_row(grid, r, "FIR band from (Hz)", self.firmin_spin)
+        self.firmax_spin = _spin(2000, 20000, 100, f.fmax)
+        r = self._grid_row(grid, r, "FIR band to (Hz)", self.firmax_spin)
+        self.blobroot_entry = Gtk.Entry(text=UCM_BLOB_ROOT)
+        r = self._grid_row(grid, r, "UCM blob root", self.blobroot_entry)
+        sw = Gtk.ScrolledWindow()
+        sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        sw.set_child(grid)
+        return sw
+
+    def _build_center(self) -> Gtk.Widget:
+        vpaned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
+        self.notebook = Gtk.Notebook()
+        self.plots = {}
+        for key, title in PLOT_TABS:
+            area = PlotArea()
+            self.plots[key] = area
+            self.notebook.append_page(area, Gtk.Label(label=title))
+        vpaned.set_start_child(self.notebook)
+        vpaned.set_resize_start_child(True)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.append(_heading("Log"))
+        self.log_view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False)
+        self.log_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sw = Gtk.ScrolledWindow(vexpand=True)
+        sw.set_child(self.log_view)
+        self.log_scroll = sw
+        box.append(sw)
+        vpaned.set_end_child(box)
+        vpaned.set_position(600)
+        return vpaned
+
+    def _build_right(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        for m in ("start", "end", "top", "bottom"):
+            getattr(box, f"set_margin_{m}")(10)
+        box.append(_heading("Design summary"))
+        self.summary_view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False)
+        self.summary_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
+        sw = Gtk.ScrolledWindow(vexpand=True, min_content_width=360)
+        sw.set_child(self.summary_view)
+        box.append(sw)
+        box.append(_heading("Listen on the target"))
+        self.apply_btn = Gtk.Button(label="Apply EQ to speaker")
+        self.apply_btn.set_tooltip_text("Write the designed IIR and FIR blobs to the playback EQ "
+                                        "controls of the speaker card with sof-ctl")
+        self.apply_btn.connect("clicked", lambda _b: self.on_live_eq(True))
+        box.append(self.apply_btn)
+        self.pass_btn = Gtk.Button(label="Set EQs to pass-through")
+        self.pass_btn.connect("clicked", lambda _b: self.on_live_eq(False))
+        box.append(self.pass_btn)
+        self.drc_check = Gtk.CheckButton(label="Playback DRC on")
+        self.drc_check.set_tooltip_text("Switch the playback DRC of the speaker card")
+        self.drc_check.connect("toggled", lambda b: self.on_drc(b.get_active()))
+        box.append(self.drc_check)
+        return box
+
+    # -------------------------------------------------------------- helpers
+
+    def log(self, text: str) -> None:
+        """Append a line to the log, from any thread."""
+        GLib.idle_add(self._append_log, text)
+
+    def _append_log(self, text: str) -> bool:
+        buf = self.log_view.get_buffer()
+        buf.insert(buf.get_end_iter(), text.rstrip("\n") + "\n")
+        adj = self.log_scroll.get_vadjustment()
+        GLib.idle_add(lambda: adj.set_value(adj.get_upper()) and False)
+        return False
+
+    def _set_summary(self, text: str) -> None:
+        self.summary_view.get_buffer().set_text(text)
+
+    def target(self) -> Target:
+        """The target of the header bar entry."""
+        ssh = self.ssh_entry.get_text().strip()
+        return Target(ssh if ssh and ssh != "local" else None)
+
+    def _update_buttons(self) -> None:
+        idle = not self.busy
+        have_dev = self.detection is not None and bool(self.detection.speaker_hw)
+        for w in (self.detect_btn, self.ssh_entry):
+            w.set_sensitive(idle)
+        self.measure_btn.set_sensitive(idle and have_dev)
+        self.design_btn.set_sensitive(idle and any(c.get_active() for c, _r, _p in
+                                                   self.meas_rows))
+        self.export_btn.set_sensitive(idle and self.design is not None)
+        self.apply_btn.set_sensitive(idle and have_dev and self.design is not None)
+        self.pass_btn.set_sensitive(idle and have_dev)
+        self.drc_check.set_sensitive(idle and have_dev)
+        if self.busy:
+            self.spinner.start()
+        else:
+            self.spinner.stop()
+
+    def run_job(self, name: str, work: Callable[[], object],
+                done: Optional[Callable[[object], None]] = None) -> None:
+        """Run ``work`` in a thread, then ``done(result)`` in the main loop."""
+        if self.busy:
+            return
+        self.busy = True
+        self._update_buttons()
+        self.log(f"== {name}")
+
+        def finish(result, error) -> bool:
+            self.busy = False
+            if error is not None:
+                self.log(f"Error: {error}")
+            elif done is not None:
+                try:
+                    done(result)
+                except Exception as e:  # keep the UI alive on a bad result
+                    self.log(f"Error: {e}")
+                    self.log(traceback.format_exc())
+            self._update_buttons()
+            return False
+
+        def worker() -> None:
+            try:
+                result = work()
+            except Exception as e:
+                GLib.idle_add(finish, None, e)
+                return
+            GLib.idle_add(finish, result, None)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    @staticmethod
+    def _pcm_label(p: devices.Pcm) -> str:
+        return f"{p.hw}  {p.card_name}: {p.desc}"
+
+    def _selected_hw(self, dd: Gtk.DropDown, pcms: List[devices.Pcm]) -> Optional[str]:
+        i = dd.get_selected()
+        if 0 <= i < len(pcms):
+            return pcms[i].hw
+        return None
+
+    # ----------------------------------------------------------- measurements
+
+    def add_measurement(self, path: str, checked: bool = True) -> None:
+        """Add a measurement file to the list and plot the checked ones."""
+        for _c, _r, p in self.meas_rows:
+            if os.path.abspath(p) == os.path.abspath(path):
+                return
+        row = Gtk.Box(spacing=4)
+        check = Gtk.CheckButton(label=os.path.basename(path), active=checked)
+        check.set_tooltip_text(path)
+        check.connect("toggled", lambda _b: self._on_meas_toggled())
+        row.append(check)
+        self.meas_list.append(row)
+        self.meas_rows.append((check, row, path))
+        self._on_meas_toggled()
+
+    def clear_measurements(self) -> None:
+        """Remove all measurement files from the list."""
+        self.meas_list.remove_all()
+        self.meas_rows = []
+        self._on_meas_toggled()
+
+    def checked_measurements(self) -> List[str]:
+        """Paths of the checked measurement files."""
+        return [p for c, _r, p in self.meas_rows if c.get_active()]
+
+    def _on_meas_toggled(self) -> None:
+        curves = []
+        f_range = None
+        for p in self.checked_measurements():
+            try:
+                resp = mls.read_response_txt(p)
+            except (OSError, ValueError) as e:
+                self.log(f"Cannot read {p}: {e}")
+                continue
+            spec = measurement_spec(resp, "")
+            curves.extend(spec.curves)
+            f_range = spec.x_range
+        if curves:
+            self.plots["measurement"].set_spec(PlotSpec("Measured frequency response", curves,
+                                                        x_range=f_range))
+        else:
+            self.plots["measurement"].set_spec(None)
+        self._update_buttons()
+
+    def _choose_file(self, setter: Callable[[str], None]) -> None:
+        dlg = Gtk.FileDialog(title="Select file")
+
+        def done(d, res):
+            try:
+                f = d.open_finish(res)
+            except GLib.Error:
+                return
+            if f is not None:
+                setter(f.get_path())
+        dlg.open(self, None, done)
+
+    def _choose_meas_files(self) -> None:
+        dlg = Gtk.FileDialog(title="Add measurement files")
+        flt = Gtk.FileFilter(name="Measurement text files")
+        flt.add_pattern("*.txt")
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        filters.append(flt)
+        dlg.set_filters(filters)
+        d = self.dir_entry.get_text().strip()
+        if d and os.path.isdir(d):
+            dlg.set_initial_folder(Gio.File.new_for_path(os.path.abspath(d)))
+
+        def done(dd, res):
+            try:
+                files = dd.open_multiple_finish(res)
+            except GLib.Error:
+                return
+            for i in range(files.get_n_items()):
+                self.add_measurement(files.get_item(i).get_path())
+        dlg.open_multiple(self, None, done)
+
+    # ---------------------------------------------------------------- actions
+
+    def on_detect(self) -> None:
+        """Detect the PCMs and the DMI names of the target."""
+        target = self.target()
+
+        def work():
+            det = devices.detect(target)
+            card = devices.card_of(det.speaker_hw) if det.speaker_hw else None
+            drc = prep.get_playback_drc(target, card) if card is not None else None
+            return det, drc
+
+        def done(result) -> None:
+            det, drc = result
+            self.detection = det
+            if drc is not None:
+                self._set_drc_check(drc)
+            self.speaker_dd.set_model(Gtk.StringList.new(
+                [self._pcm_label(p) for p in det.playback] or ["(no playback PCMs)"]))
+            self.mic_dd.set_model(Gtk.StringList.new(
+                [self._pcm_label(p) for p in det.capture] or ["(no capture PCMs)"]))
+            if det.speaker in det.playback:
+                self.speaker_dd.set_selected(det.playback.index(det.speaker))
+            if det.mic in det.capture:
+                self.mic_dd.set_selected(det.capture.index(det.mic))
+            if det.vendor:
+                self.vendor_entry.set_text(det.vendor)
+            if det.product:
+                self.product_entry.set_text(det.product)
+            if det.mic_channels:
+                self.mic_ch_spin.set_value(det.mic_channels)
+            if det.rec_format in REC_FORMATS:
+                self.fmt_dd.set_selected(REC_FORMATS.index(det.rec_format))
+            self.log(f"Target {target.name}: DMI {det.vendor or '?'} / {det.product or '?'}")
+            self.log(f"Speaker {det.speaker_hw} ({det.speaker.reason if det.speaker else '-'}), "
+                     f"microphone {det.mic_hw} ({det.mic.reason if det.mic else '-'}), "
+                     f"{det.rec_format}, {det.mic_channels} channels")
+            if det.mic is None or not devices.is_measurement_mic(det.mic.card_name + " "
+                                                                 + det.mic.card_id):
+                self.log("Note: no calibrated measurement microphone (UMM-6/UMIK/miniDSP) "
+                         "detected")
+            self._update_buttons()
+
+        self.run_job("Detect devices", work, done)
+
+    def on_measure(self) -> None:
+        """Run the MLS measurement with the selected devices."""
+        det = self.detection
+        if det is None:
+            return
+        target = self.target()
+        spk = self._selected_hw(self.speaker_dd, det.playback)
+        mic = self._selected_hw(self.mic_dd, det.capture)
+        if not spk or not mic:
+            self.log("Select the speaker and the microphone first")
+            return
+        cfg = measure.MeasureConfig(
+            speaker=spk, mic=mic, speaker_channels=self.spk_ch_spin.get_value_as_int(),
+            mic_channels=self.mic_ch_spin.get_value_as_int(),
+            rec_format=REC_FORMATS[self.fmt_dd.get_selected()],
+            calibration=self.cal_entry.get_text().strip() or None)
+        data_dir = self.dir_entry.get_text().strip() or "."
+        mic_pcm = devices.find_pcm(det.capture, mic)
+        parts = [devices.sanitize_id(s) for s in (self.vendor_entry.get_text(),
+                                                  self.product_entry.get_text())
+                 if devices.sanitize_id(s)]
+        base_id = "_".join(parts + [devices.mic_tag(mic_pcm, mic)]) or "unknown"
+        do_prep = self.prep_check.get_active()
+
+        def work():
+            if do_prep:
+                card = devices.card_of(spk)
+                if card is not None:
+                    prep.prep_passthrough(target, card, log=self.log)
+            res = measure.measure(target, cfg, log=self.log)
+            meas_id = measure.unique_id(data_dir, base_id)
+            files = measure.save_result(res, data_dir, meas_id)
+            spec = measurement_spec(res.response, f"Measured frequency response: {meas_id}")
+            png = os.path.join(data_dir, f"mls-{meas_id}.png")
+            save_png(spec, png)
+            return res, files + [png]
+
+        def done(result) -> None:
+            res, files = result
+            for fn in files:
+                self.log(f"Wrote {fn}")
+            if res.warnings:
+                self.log("Check the levels: " + "; ".join(res.warnings))
+            self.add_measurement(files[0], checked=True)
+            self.notebook.set_current_page(0)
+            if do_prep:
+                self._set_drc_check(False)
+
+        self.run_job("Measure", work, done)
+
+    def _set_drc_check(self, on: bool) -> None:
+        # Reflect the DRC state without writing it to the target again
+        self._drc_guard = True
+        self.drc_check.set_active(on)
+        self._drc_guard = False
+
+    def _design_options(self):
+        opt = LevySmOptions(n_bq=self.nbq_spin.get_value_as_int(),
+                            fmin=self.fmin_spin.get_value(), fmax=self.fmax_spin.get_value(),
+                            max_boost=self.boost_spin.get_value())
+        length = self.firlen_spin.get_value_as_int()
+        fir = FirOptions(length=length + (1 - length % 2), fmin=self.firmin_spin.get_value(),
+                         fmax=self.firmax_spin.get_value())
+        return opt, fir
+
+    def on_design(self) -> None:
+        """Design the EQ from the checked measurements."""
+        files = self.checked_measurements()
+        if not files:
+            return
+        opt, fir = self._design_options()
+
+        def work():
+            meas = load_measurement(files, verbose=False)
+            return design_blobs(meas, opt, fir, verbose=False)
+
+        def done(res: DesignResult) -> None:
+            self.design = res
+            for key, spec in design_specs(res.eq):
+                if key in self.plots:
+                    self.plots[key].set_spec(spec)
+            self.notebook.set_current_page(1)
+            self._set_summary(self._summary_text(res, files))
+            self.log(clip_summary(res.clip).splitlines()[-1])
+
+        self.run_job(f"Design EQ from {len(files)} measurement(s)", work, done)
+
+    def _summary_text(self, res: DesignResult, files: List[str]) -> str:
+        eq = res.eq
+        lines = ["Measurements:"] + [f"  {os.path.basename(f)}" for f in files]
+        lines.append("")
+        lines.append("IIR: HP2 80 Hz + fitted biquads, poles:")
+        p = eq.iir_extra_zpk[1]
+        for pp in p[np.imag(p) >= 0]:
+            lines.append(f"  f = {abs(np.angle(pp)) * eq.fs / (2 * np.pi):7.1f} Hz  "
+                         f"r = {abs(pp):.4f}")
+        lines.append("")
+        kind = "minimum" if eq.fir_minph_used else "linear"
+        lines.append(f"FIR: {eq.fir_length} taps, {kind} phase, band "
+                     f"[{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz")
+        if eq.fir_deviation:
+            lines.append("  deviation min/lin phase: {:.2f} / {:.2f} dB RMS".format(
+                eq.fir_deviation[0], eq.fir_deviation[2]))
+        lines.append(f"Blobs: IIR {len(res.iir_blob)} bytes, FIR {len(res.fir_blob)} bytes")
+        lines.append("")
+        c = res.clip
+        lines.append("Programme noise (seed 2) peaks:")
+        for pt, pk in zip(c.points, c.peak_db):
+            lines.append(f"  {pt.replace(' output', ''):<16s} {pk:+5.1f} dBFS")
+        lines.append(f"  output RMS {c.out_rms_db:.1f} dBFS")
+        lines.append(clip_summary(c).splitlines()[-1])
+        return "\n".join(lines)
+
+    def on_export(self) -> None:
+        """Write the design into a folder chosen by the user."""
+        if self.design is None:
+            return
+        vendor = self.vendor_entry.get_text().strip()
+        product = self.product_entry.get_text().strip()
+        endpoint = self.endpoint_entry.get_text().strip()
+        try:
+            base = blob_base_name(vendor, product, endpoint)
+        except ValueError as e:
+            self.log(f"Export: {e}")
+            return
+        dlg = Gtk.FileDialog(title="Export UCM2 blobs into folder")
+
+        def chosen(d, res):
+            try:
+                folder = d.select_folder_finish(res)
+            except GLib.Error:
+                return
+            if folder is not None:
+                self._export_to(folder.get_path(), vendor, product, endpoint, base)
+        dlg.select_folder(self, None, chosen)
+
+    def _export_to(self, out: str, vendor: str, product: str, endpoint: str, base: str) -> None:
+        design = self.design
+        blob_root = self.blobroot_entry.get_text().strip() or UCM_BLOB_ROOT
+
+        def work():
+            files = write_outputs(design, vendor, product, endpoint, out, blob_root=blob_root)
+            pdir = os.path.join(out, "plots")
+            os.makedirs(pdir, exist_ok=True)
+            for stem, spec in design_specs(design.eq):
+                fn = os.path.join(pdir, f"eq-{base}-{stem}.png")
+                save_png(spec, fn)
+                files.append(fn)
+            return files
+
+        def done(files) -> None:
+            for fn in files:
+                self.log(f"Wrote {fn}")
+            self.log(f"Install: sudo cp -r {out}/ipc4 {out}/product_configs {blob_root}/")
+
+        self.run_job("Export", work, done)
+
+    def on_live_eq(self, apply: bool) -> None:
+        """Write the designed or the pass-through blobs to the speaker card."""
+        det = self.detection
+        spk = self._selected_hw(self.speaker_dd, det.playback) if det else None
+        card = devices.card_of(spk) if spk else None
+        if card is None:
+            return
+        target = self.target()
+        if apply:
+            blobs = (self.design.iir_blob, self.design.fir_blob)
+        else:
+            blobs = prep.pass_blobs()
+
+        def work():
+            return prep.set_playback_eq(target, card, blobs[0], blobs[1], log=self.log)
+
+        def done(n) -> None:
+            self.log(f"{n} playback EQ control(s) written on card {card}")
+
+        self.run_job("Apply EQ" if apply else "EQs to pass-through", work, done)
+
+    def on_drc(self, on: bool) -> None:
+        """Switch the playback DRC of the speaker card."""
+        if getattr(self, "_drc_guard", False):
+            return
+        det = self.detection
+        spk = self._selected_hw(self.speaker_dd, det.playback) if det else None
+        card = devices.card_of(spk) if spk else None
+        if card is None:
+            return
+        target = self.target()
+        self.run_job(f"Playback DRC {'on' if on else 'off'}",
+                     lambda: prep.set_playback_drc(target, card, on, log=self.log))
+
+
+class SofEqApp(Gtk.Application):
+    """GTK application of sof-eq."""
+
+    def __init__(self, ssh: Optional[str] = None, data_dir: str = "sof_eq_data",
+                 meas_files: Optional[List[str]] = None, detect: bool = True) -> None:
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.ssh = ssh
+        self.data_dir = data_dir
+        self.meas_files = meas_files or []
+        self.detect = detect
+        self.win: Optional[SofEqWindow] = None
+
+    def do_activate(self) -> None:
+        display = Gdk.Display.get_default()
+        if display:
+            provider = Gtk.CssProvider()
+            provider.load_from_string(APP_CSS)
+            Gtk.StyleContext.add_provider_for_display(display, provider,
+                                                      Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        if not self.win:
+            self.win = SofEqWindow(self, self.ssh, self.data_dir, self.meas_files)
+            if self.detect:
+                GLib.idle_add(lambda: self.win.on_detect() and False)
+        self.win.present()
+
+
+def run_gui(ssh: Optional[str] = None, data_dir: str = "sof_eq_data",
+            meas_files: Optional[List[str]] = None, detect: bool = True) -> int:
+    """Start the GUI, returns the exit status."""
+    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+        print("sof-eq: no display available for the GUI")
+        return 1
+    return SofEqApp(ssh, data_dir, meas_files, detect).run([])

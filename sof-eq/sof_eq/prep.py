@@ -95,3 +95,59 @@ def prep_passthrough(target: Target, card: int,
         target.remove(tmp_iir)
         target.remove(tmp_fir)
     return lines
+
+
+def set_playback_eq(target: Target, card: int, iir_blob: bytes, fir_blob: bytes,
+                    log: Callable[[str], None] = print) -> int:
+    """Write the IIR and FIR blobs to the playback EQ bytes controls of
+    ``card``, e.g. to listen to a design. Returns the number of controls
+    written."""
+    tmp = {"iir": "/tmp/sof-eq-apply-iir.txt", "fir": "/tmp/sof-eq-apply-fir.txt"}
+    target.write_file(tmp["iir"], eqblob.sofctl_text(iir_blob).encode())
+    target.write_file(tmp["fir"], eqblob.sofctl_text(fir_blob).encode())
+    n = 0
+    try:
+        for numid, name in list_controls(target, card):
+            lname = name.lower()
+            if "playback" not in lname or not lname.endswith("bytes"):
+                continue
+            kind = "iir" if "iir" in lname else "fir" if "fir" in lname else None
+            if kind is None:
+                continue
+            p = target.run(["sof-ctl", "-i", "4", "-D", f"hw:{card}", "-c", f"name={name}",
+                            "-s", tmp[kind]], check=False)
+            if p.returncode:
+                log(f"  {kind} failed  numid={numid}  {name} (exit={p.returncode})")
+            else:
+                log(f"  {kind} set     numid={numid}  {name}")
+                n += 1
+    finally:
+        target.remove(tmp["iir"])
+        target.remove(tmp["fir"])
+    return n
+
+
+def set_playback_drc(target: Target, card: int, on: bool,
+                     log: Callable[[str], None] = print) -> None:
+    """Switch the playback DRC controls of ``card`` on or off."""
+    for numid, name in list_controls(target, card):
+        lname = name.lower()
+        if "playback" in lname and "drc" in lname and lname.endswith("switch"):
+            target.run(["amixer", "-q", "-c", str(card), "cset", f"iface=MIXER,name={name}",
+                        "on" if on else "off"], check=False)
+            log(f"  switch {'on ' if on else 'off'} numid={numid}  {name}")
+
+
+def get_playback_drc(target: Target, card: int) -> Optional[bool]:
+    """Return True if a playback DRC switch of ``card`` is on, None if the
+    card has no playback DRC switch."""
+    state = None
+    for _numid, name in list_controls(target, card):
+        lname = name.lower()
+        if "playback" in lname and "drc" in lname and lname.endswith("switch"):
+            text = target.text(["amixer", "-c", str(card), "cget", f"iface=MIXER,name={name}"],
+                               check=False)
+            m = re.search(r"^\s*: values=(\w+)", text, re.M)
+            if m:
+                state = bool(state) or m.group(1) == "on"
+    return state

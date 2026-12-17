@@ -49,11 +49,22 @@ same as with the Octave tools.
   both the HDA analog (`PostMixerAnalogPlayback<Endpoint>...`) and the
   SoundWire (`PostMixer<Endpoint>Playback...`) endpoints, and PNG plots.
 
+- **GTK4 user interface** (`sof-eq gui`) in the sof-ucm style: target
+  selection (local or SSH), device detection, measurement, the
+  measurements to average, design options, plots with a hover readout,
+  the design summary and export. The designed EQ can be written to the
+  speaker card for listening and switched back to pass-through, and the
+  playback DRC switched on and off.
+
 ---
 
 ## Usage
 
 ```bash
+# Start the user interface, optionally for a device over SSH:
+./sof-eq gui
+./sof-eq gui --ssh root@dut
+
 # Measure the local speaker and design the EQ in one go:
 ./sof-eq run --prep
 
@@ -102,7 +113,8 @@ Notes for the measurement:
 ## Requirements
 
 Python 3.10 or newer with NumPy, SciPy and pycairo
-(`python3-numpy python3-scipy python3-cairo` on Debian and Ubuntu), and
+(`python3-numpy python3-scipy python3-cairo` on Debian and Ubuntu), GTK4
+and PyGObject for the user interface (`python3-gi gir1.2-gtk-4.0`), and
 `alsa-utils` and `sof-ctl` on the measured device.
 
 ---
