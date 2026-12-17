@@ -67,8 +67,13 @@ class TestGui(unittest.TestCase):
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
         self.assertIn("Programme noise", text)
         self.assertIn("IIR: HP2 80 Hz + fitted biquads", text)
-        self.assertIn("input RMS -6.0 dBFS", text)
-        self.assertIn("headroom target 0.0 dB", text)
+        self.assertRegex(text, r"Input RMS +-6.0 dBFS")
+        self.assertRegex(text, r"Headroom target +0.0 dB")
+        # The table rows fit the narrow summary pane without wrapping
+        rows = text.split("Programme noise (seed 2):")[1].splitlines()[1:-1]
+        self.assertTrue(rows)
+        for row in rows:
+            self.assertLessEqual(len(row), 40, row)
         with tempfile.TemporaryDirectory() as d:
             self.win._export_to(d, "ACME", "LAPTOP-1", "speaker",
                                 "speaker_acme_laptop_1")

@@ -13,6 +13,7 @@ loop with GLib.idle_add().
 from __future__ import annotations
 
 import os
+import re
 import threading
 import traceback
 from typing import Callable, Dict, List, Optional
@@ -135,6 +136,23 @@ def _spin(lo: float, hi: float, step: float, value: float, digits: int = 0) -> G
     sb.set_digits(digits)
     sb.set_value(value)
     return sb
+
+
+def _clip_rows(c) -> List[str]:
+    """Return short aligned rows of the clip test peak levels, so that the
+    narrow summary pane does not wrap them."""
+    rows = []
+    for pt, pk in zip(c.points, c.peak_db):
+        m = re.match(r"IIR section (\d+) after gain (\S+) shift (\S+)$", pt)
+        if m:
+            rows.append(f"{'IIR ' + m.group(1) + ' scaled':<17s}{pk:+6.1f} dBFS")
+            rows.append(f"{'  gain, shift':<17s}{float(m.group(2)):6.3f}, {m.group(3)}")
+            continue
+        label = pt.replace(" output", "")
+        label = re.sub(r"IIR sum of parallel branches (\d+) - (\d+)", r"IIR branches \1-\2",
+                       label)
+        rows.append(f"{label:<17s}{pk:+6.1f} dBFS")
+    return rows
 
 
 class SofEqWindow(Gtk.ApplicationWindow):
@@ -867,12 +885,13 @@ class SofEqWindow(Gtk.ApplicationWindow):
         lines.append(f"Blobs: IIR {len(res.iir_blob)} bytes, FIR {len(res.fir_blob)} bytes")
         lines.append("")
         c = res.clip
-        lines.append("Programme noise (seed 2) peaks:")
-        for pt, pk in zip(c.points, c.peak_db):
-            lines.append(f"  {pt.replace(' output', ''):<16s} {pk:+5.1f} dBFS")
-        lines.append(f"  input RMS {c.in_rms_db:.1f} dBFS, output RMS {c.out_rms_db:.1f} dBFS, "
-                     f"change {c.out_rms_db - c.in_rms_db:+.1f} dB")
-        lines.append(f"  headroom target {eq.norm_program_noise_margin_db:.1f} dB")
+        lines.append("Programme noise (seed 2):")
+        for row in _clip_rows(c):
+            lines.append("  " + row)
+        lines.append(f"  {'Input RMS':<17s}{c.in_rms_db:+6.1f} dBFS")
+        lines.append(f"  {'Output RMS':<17s}{c.out_rms_db:+6.1f} dBFS")
+        lines.append(f"  {'RMS change':<17s}{c.out_rms_db - c.in_rms_db:+6.1f} dB")
+        lines.append(f"  {'Headroom target':<17s}{eq.norm_program_noise_margin_db:6.1f} dB")
         lines.append(clip_summary(c).splitlines()[-1])
         return "\n".join(lines)
 
