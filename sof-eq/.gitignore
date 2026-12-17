@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: BSD-3-Clause
+# Default data and output directories of sof-eq run from this directory
+sof_eq_data/
+ucm2_blobs_sof/

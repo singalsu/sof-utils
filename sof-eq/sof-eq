@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: BSD-3-Clause
+"""Launcher script for SOF EQ, speaker measurement and UCM2 EQ generator."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+
+from sof_eq.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    raise SystemExit(main())
