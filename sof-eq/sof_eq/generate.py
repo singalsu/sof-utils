@@ -14,6 +14,7 @@ loudness normalization, a DRC after the EQ is expected to restore it.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from dataclasses import dataclass
 from typing import List, Optional, Sequence, Union
@@ -146,6 +147,10 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     """Fit the IIR and design the FIR for the measurement."""
     if opt is None:
         opt = LevySmOptions()
+    if opt.f_flat is not None:
+        # The FIR does not correct above the IIR correction limit either
+        fir_opt = dataclasses.replace(fir_opt or FirOptions())
+        fir_opt.fmax = min(fir_opt.fmax, opt.f_flat)
     x_psn = program_noise(48e3, 60.0, 2.0, 1)
     eq0 = base_design(meas, fir_opt)
     eq0.peq = [list(r) for r in opt.fixed]
@@ -160,6 +165,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     eq.peq = [list(r) for r in opt.fixed]
     eq.iir_extra_zpk = (z, p, k)
     eq.err_max_db = info.d_max
+    eq.fit_target_db = info.d_s
     if verbose:
         print(f"FIR: length={eq.fir_length} taps, mid band [{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz")
     return compute(eq, verbose=verbose, x_psn=x_psn)

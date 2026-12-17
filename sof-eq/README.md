@@ -43,6 +43,11 @@ same as with the Octave tools.
   high-pass at 80 Hz and a low-pass at 10 kHz. Boosts are limited to 12 dB
   over the mid band level and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.
+  With `--correct-up-to HZ` (GUI: Correct up to) the EQ does not correct
+  above HZ, the target is held at its level there, e.g. when the
+  microphone response is not reliable at high frequencies. The IIR fit
+  band alone does not do that, the fit follows the target with a lower
+  weight up to 12 kHz.
 - **Level setting**: the IIR and FIR levels and the biquad scaling use the
   IEC 60268-1 simulated programme signal at 0 dBFS peak, the EQ output
   stays 1 dB under full scale. The EQ mostly attenuates; a DRC after it is

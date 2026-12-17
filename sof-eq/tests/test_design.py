@@ -133,6 +133,17 @@ class TestMeasurementFile(unittest.TestCase):
                 os.unlink(fh.name)
 
 
+class TestCorrectionLimit(unittest.TestCase):
+    def test_no_correction_above_limit(self):
+        meas = generate.load_measurement(MEAS, verbose=False)
+        opt = generate.LevySmOptions(f_flat=5000)
+        eq = generate.design_blobs(meas, opt, None, verbose=False).eq
+        k = (eq.f > 6000) & (eq.f < 16000)
+        self.assertLess(np.ptp(eq.tot_eq_db[k]), 1.0)
+        self.assertEqual(eq.fmax_fir, 5000)
+        self.assertIsNotNone(eq.fit_target_db)
+
+
 class TestProductConf(unittest.TestCase):
     def _section(self, ep, name):
         e = ep.capitalize()
