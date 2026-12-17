@@ -345,6 +345,22 @@ def measurement_spec(resp, title: str) -> PlotSpec:
     return PlotSpec(title, curves, x_range=(float(resp.f[0]), float(resp.f[-1])))
 
 
+def level_at(f, y, f0: float = 1000.0) -> float:
+    """Value of the curve ``y`` at ``f0`` Hz, interpolated on a log
+    frequency axis."""
+    f = np.asarray(f, dtype=float)
+    y = np.asarray(y, dtype=float)
+    k = (f > 0) & np.isfinite(y)
+    return float(np.interp(np.log10(f0), np.log10(f[k]), y[k]))
+
+
+def aligned_curve(label: str, f, y, f0: float = 1000.0) -> Curve:
+    """Curve offset to 0 dB at ``f0`` Hz, the level at ``f0`` in the label."""
+    lev = level_at(f, y, f0)
+    shown = round(lev, 1) + 0.0  # no "-0.0"
+    return Curve(f"{label} ({shown:+.1f} dB at {f0 / 1000:g} kHz)", f, np.asarray(y) - lev)
+
+
 def design_specs(eq) -> List[Tuple[str, PlotSpec]]:
     """Plots of an EQ design: (file stem, spec) pairs."""
     f = eq.f
@@ -352,9 +368,10 @@ def design_specs(eq) -> List[Tuple[str, PlotSpec]]:
     return [
         ("measured", PlotSpec("Measured frequency response", [
             Curve("Raw", f, eq.m_db), Curve("Smoothed", f, eq.m_db_s)], x_range=xr)),
-        ("target_vs_achieved", PlotSpec("EQ target vs. achieved response", [
-            Curve("Target", f, eq.err_db_s), Curve("Combined", f, eq.tot_eq_db),
-            Curve("IIR", f, eq.iir_eq_db), Curve("FIR", f, eq.fir_eq_db)], x_range=xr)),
+        ("target_vs_achieved", PlotSpec("EQ target vs. achieved response, aligned at 1 kHz", [
+            aligned_curve("Target", f, eq.err_db_s), aligned_curve("Combined", f, eq.tot_eq_db),
+            aligned_curve("IIR", f, eq.iir_eq_db), aligned_curve("FIR", f, eq.fir_eq_db)],
+            x_range=xr)),
         ("equalized", PlotSpec("Simulated equalized response", [
             Curve("Raw", f, eq.m_eqd), Curve("Smoothed", f, eq.m_eqd_s),
             Curve("Target", f, eq.t_db, reference=True)], x_range=xr)),
