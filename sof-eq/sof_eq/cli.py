@@ -46,7 +46,8 @@ def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser."""
     ap = argparse.ArgumentParser(
         prog="sof-eq",
-        description="SOF speaker EQ measurement and ALSA UCM2 EQ blob generator")
+        description="SOF speaker EQ measurement and ALSA UCM2 EQ blob generator. Without a "
+                    "command the GUI is started if a display is available.")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
 
@@ -209,5 +210,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     except (OSError, RuntimeError, ValueError) as e:
         print(f"sof-eq: error: {e}", file=sys.stderr)
         return 1
+    # Without a command start the GUI if there is a display, otherwise
+    # show the help, e.g. in an SSH session or a console
+    try:
+        from . import gui
+    except (ImportError, ValueError):
+        gui = None
+    if gui is not None and gui.display_available():
+        return gui.run_gui()
     ap.print_help()
     return 0
