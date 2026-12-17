@@ -84,27 +84,20 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
     from .target import Target
 
     target = Target(args.ssh)
-    # The C locale, the device lists are translated, e.g. "Karte" in German
-    play = devices.parse_pcm_list(target.text(["env", "LC_ALL=C", "aplay", "-l"], check=False))
-    rec = devices.parse_pcm_list(target.text(["env", "LC_ALL=C", "arecord", "-l"], check=False))
-    spk = devices.find_pcm(play, args.speaker) if args.speaker else devices.pick_speaker(play)
-    mic = devices.find_pcm(rec, args.mic) if args.mic else devices.pick_mic(rec)
-    spk_hw = args.speaker or (spk.hw if spk else None)
-    mic_hw = args.mic or (mic.hw if mic else None)
+    det = devices.detect(target, args.speaker, args.mic,
+                         probe=args.rec_fmt is None or args.mic_channels is None)
+    spk, mic, spk_hw, mic_hw = det.speaker, det.mic, det.speaker_hw, det.mic_hw
     if not spk_hw or not mic_hw:
         print("Could not identify the speaker and microphone PCMs, use --speaker and --mic",
               file=sys.stderr)
         return None
-    vendor, product = devices.dmi(target)
-    fmt_p, ch_p = (None, None)
-    if args.rec_fmt is None or args.mic_channels is None:
-        fmt_p, ch_p = devices.probe_capture(target, mic_hw)
-    rec_fmt = args.rec_fmt or fmt_p
+    vendor, product = det.vendor, det.product
+    rec_fmt = args.rec_fmt or det.rec_format
     if not rec_fmt:
         print(f"The microphone {mic_hw} offers none of the capture formats "
               f"{', '.join(devices.CAPTURE_FORMATS)}, use --rec-fmt", file=sys.stderr)
         return None
-    nch = args.mic_channels or ch_p or 1
+    nch = args.mic_channels or det.mic_channels or 1
     meas_id = args.meas_id
     if not meas_id:
         parts = [devices.sanitize_id(s) for s in (vendor, product) if devices.sanitize_id(s)]
