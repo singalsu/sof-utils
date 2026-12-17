@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   python-tools:
-    name: Python Tools (sof-builder, sof-ucm, sof-top)
+    name: Python Tools (sof-builder, sof-ucm, sof-eq, sof-top)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -46,7 +46,9 @@ jobs:
             python3 \
             python3-gi \
             python3-gi-cairo \
+            python3-numpy \
             python3-pip \
+            python3-scipy \
             python3-setuptools \
             python3-venv \
             python3-wheel \
@@ -82,11 +84,12 @@ jobs:
           trap 'rm -rf "$venv_dir"' EXIT
           python3 -m venv --system-site-packages "$venv_dir"
           "$venv_dir/bin/pip" install --no-deps --no-build-isolation \
-            ./sof-builder ./sof-ucm ./sof-top
+            ./sof-builder ./sof-ucm ./sof-eq ./sof-top
           (
             cd /tmp
             "$venv_dir/bin/sof-builder" --help >/dev/null
             "$venv_dir/bin/sof-ucm" --help >/dev/null
+            "$venv_dir/bin/sof-eq" --help >/dev/null
             "$venv_dir/bin/sof-top" --help >/dev/null
             "$venv_dir/bin/sof-top-cli" --help >/dev/null
             "$venv_dir/bin/python" - <<'PYEOF'
@@ -102,6 +105,9 @@ jobs:
           import sof_ucm.tplg_loader
           import sof_ucm.graph_builder
           import sof_ucm.discovery
+          import sof_eq.generate
+          import sof_eq.measure
+          import sof_eq.plot
           import backend
           import widgets_cairo
           print("All packaged Python modules imported cleanly")
@@ -244,6 +250,8 @@ jobs:
             python3 \
             python3-gi \
             python3-gi-cairo \
+            python3-numpy \
+            python3-scipy \
             gir1.2-gtk-4.0 \
             gir1.2-pango-1.0 \
             alsa-utils \
@@ -286,7 +294,7 @@ jobs:
           set -euo pipefail
           sudo dpkg -i dist/sof-utils_*.deb
           dpkg -s sof-utils
-          for bin in sof-builder sof-ucm sof-top sof-top-cli sof_remote_server sof-remote; do
+          for bin in sof-builder sof-ucm sof-eq sof-top sof-top-cli sof_remote_server sof-remote; do
             test -x "/usr/bin/${bin}"
           done
           test -L /usr/bin/sof-remote-server
@@ -294,6 +302,7 @@ jobs:
             cd /tmp
             /usr/bin/sof-builder --help >/dev/null
             /usr/bin/sof-ucm --help >/dev/null
+            /usr/bin/sof-eq --help >/dev/null
             /usr/bin/sof-top --help >/dev/null
             /usr/bin/sof-top-cli --help >/dev/null
             (/usr/bin/sof-remote -h 2>&1 || true) | grep -q "Usage:"
@@ -301,7 +310,7 @@ jobs:
           )
           desktop-file-validate /usr/share/applications/org.thesofproject.Sof*.desktop
           sudo dpkg -r sof-utils
-          for bin in sof-builder sof-ucm sof-top sof-top-cli sof_remote_server \
+          for bin in sof-builder sof-ucm sof-eq sof-top sof-top-cli sof_remote_server \
             sof-remote-server sof-remote; do
             test ! -e "/usr/bin/${bin}"
             test ! -L "/usr/bin/${bin}"

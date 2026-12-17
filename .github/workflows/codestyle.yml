@@ -122,7 +122,7 @@ jobs:
         with:
           args: "check --select E9,F63,F7,F82"
           src: >-
-            . sof-builder/sof-builder sof-ucm/sof-ucm
+            . sof-builder/sof-builder sof-ucm/sof-ucm sof-eq/sof-eq
             sof-top/sof-top sof-top/sof-top-cli
 
   commit-messages:
