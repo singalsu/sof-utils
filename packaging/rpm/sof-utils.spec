@@ -17,7 +17,14 @@ BuildRequires:  gcc
 BuildRequires:  make
 BuildRequires:  cmake
 BuildRequires:  python3
+# make all runs the sof-eq unit tests
+BuildRequires:  python3-numpy
+BuildRequires:  python3-scipy
+BuildRequires:  python3-cairo
 Requires:       python3
+Requires:       python3-numpy
+Requires:       python3-scipy
+Requires:       python3-cairo
 Requires:       alsa-utils
 
 %description
@@ -25,6 +32,7 @@ Developer utilities, visual GTK4 applications, and host/DUT tools for the
 Sound Open Firmware (SOF) ecosystem:
 - sof-builder: GTK4 Topology2 Visual Graph Editor, IPC4 Compiler & Testbench Studio
 - sof-ucm: GTK4 End-to-End Audio Pipeline Visualizer & ALSA UCM2 Editor
+- sof-eq: Speaker Response Measurement & ALSA UCM2 EQ Blob Generator
 - sof-top: GTK4 Live DSP Resource, Memory (SRAM + DRAM) & Task Monitor
 - sof-remote-server & sof-remote: TCP Telemetry & Control Daemon and CLI for DUTs
 - sof-testbench4 & sof-tb-ctl: Multi-core LL/DP Host DSP Simulator & Control CLI
@@ -50,6 +58,7 @@ rm -rf %{buildroot}
 %license LICENSE
 %{_bindir}/sof-builder
 %{_bindir}/sof-ucm
+%{_bindir}/sof-eq
 %{_bindir}/sof-top
 %{_bindir}/sof-top-cli
 %{_bindir}/sof_remote_server
