@@ -61,8 +61,9 @@ same as with the Octave tools.
 ## Usage
 
 ```bash
-# Start the user interface, optionally for a device over SSH:
-./sof-eq gui
+# Start the user interface, optionally for a device over SSH. Without a
+# command the user interface is started if a display is available:
+./sof-eq
 ./sof-eq gui --ssh root@dut
 
 # Measure the local speaker and design the EQ in one go:
