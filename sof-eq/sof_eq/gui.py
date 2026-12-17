@@ -150,6 +150,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self._design_opts = None    # _design_options() of the design
         self.meas_rows: List[tuple] = []
         self.busy = False
+        self._updating_devices = False
+        self._mic_probe_pending = False
+        self._drc_card: Optional[int] = None    # card of the shown DRC state
+        self._drc_read_pending = False
         self._build_header(ssh)
         self._build_body(data_dir)
         for fn in meas_files or []:
@@ -240,8 +244,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.speaker_dd = Gtk.DropDown.new_from_strings(["(detect first)"])
         # A speaker picked by hand enables the device buttons
         self.speaker_dd.connect("notify::selected", lambda *_a: self._update_buttons())
+        self.speaker_dd.connect("notify::selected", lambda _d, _p: self._on_speaker_selected())
         r = self._grid_row(grid, r, "Speaker", self.speaker_dd)
         self.mic_dd = Gtk.DropDown.new_from_strings(["(detect first)"])
+        self.mic_dd.connect("notify::selected", lambda _d, _p: self._on_mic_selected())
         r = self._grid_row(grid, r, "Microphone", self.mic_dd)
         self.spk_ch_spin = _spin(1, 8, 1, 2)
         r = self._grid_row(grid, r, "Speaker channels", self.spk_ch_spin)
@@ -420,6 +426,12 @@ class SofEqWindow(Gtk.ApplicationWindow):
                     self.log(f"Error: {e}")
                     self.log(traceback.format_exc())
             self._update_buttons()
+            if self._mic_probe_pending:
+                self._mic_probe_pending = False
+                self._on_mic_selected()
+            if self._drc_read_pending:
+                self._drc_read_pending = False
+                self._on_speaker_selected()
             return False
 
         def worker() -> None:
@@ -569,20 +581,20 @@ class SofEqWindow(Gtk.ApplicationWindow):
         def done(result) -> None:
             det, drc = result
             self.detection = det
-            if drc is not None:
-                self._set_drc_check(drc)
+            self._drc_card = devices.card_of(det.speaker_hw) if det.speaker_hw else None
+            self._set_drc_check(bool(drc))
+            # Selecting the detected microphone must not probe it again
+            self._updating_devices = True
             self._set_pcm_model(self.speaker_dd, det.playback, det.speaker,
                                 "(select the speaker)", "(no playback PCMs)")
             self._set_pcm_model(self.mic_dd, det.capture, det.mic,
                                 "(select the microphone)", "(no capture PCMs)")
+            self._updating_devices = False
             if det.vendor:
                 self.vendor_entry.set_text(det.vendor)
             if det.product:
                 self.product_entry.set_text(det.product)
-            if det.mic_channels:
-                self.mic_ch_spin.set_value(det.mic_channels)
-            if det.rec_format in REC_FORMATS:
-                self.fmt_dd.set_selected(REC_FORMATS.index(det.rec_format))
+            self._apply_capture_caps(det.rec_format, det.mic_channels)
             self.log(f"Target {target.name}: DMI {det.vendor or '?'} / {det.product or '?'}")
             self.log(f"Speaker {det.speaker_hw} ({det.speaker.reason if det.speaker else '-'}), "
                      f"microphone {det.mic_hw} ({det.mic.reason if det.mic else '-'}), "
@@ -601,6 +613,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         if self.detection is None:
             return
         self.detection = None
+        self._drc_card = None
         self._updating_devices = True
         self._dd_offset.clear()
         self.speaker_dd.set_model(Gtk.StringList.new(["(detect the devices)"]))
@@ -612,6 +625,79 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.product_entry.set_text("")
         self.log("Target changed, detect the devices again")
         self._update_buttons()
+
+    def _apply_capture_caps(self, fmt: Optional[str], nch: Optional[int]) -> None:
+        """Default the capture format and channels to the probed device
+        capabilities, the channels to the device maximum."""
+        if nch:
+            self.mic_ch_spin.set_range(1, nch)
+            self.mic_ch_spin.set_value(nch)
+        if fmt in REC_FORMATS:
+            self.fmt_dd.set_selected(REC_FORMATS.index(fmt))
+        elif fmt is None:
+            self.log("The microphone offers none of the capture formats "
+                     + ", ".join(REC_FORMATS) + ", the measurement will fail")
+
+    def _on_speaker_selected(self) -> None:
+        """Read the playback DRC state of a newly selected speaker card, so
+        that the DRC check shows the state of the card it switches."""
+        det = self.detection
+        if self._updating_devices or det is None:
+            return
+        spk = self._selected_hw(self.speaker_dd, det.playback)
+        card = devices.card_of(spk) if spk else None
+        if card is None or card == self._drc_card:
+            return
+        if self.busy:
+            # Read when the running job is done
+            self._drc_read_pending = True
+            return
+        self._drc_card = card
+        target = self.target()
+
+        def work():
+            try:
+                return prep.get_playback_drc(target, card)
+            except TargetError as e:
+                self.log(f"Cannot read the playback DRC state: {e}")
+                return None
+
+        def done(drc) -> None:
+            spk_now = self._selected_hw(self.speaker_dd, det.playback)
+            if self.detection is not det or devices.card_of(spk_now or "") != card:
+                # The selection changed during the read, read the new card
+                self._drc_read_pending = True
+                return
+            # No DRC switch or no state: show it off
+            self._set_drc_check(bool(drc))
+
+        self.run_job(f"Read the playback DRC state of card {card}", work, done)
+
+    def _on_mic_selected(self) -> None:
+        """Probe the capture format and channels of a newly selected
+        microphone."""
+        det = self.detection
+        if self._updating_devices or det is None:
+            return
+        if self.busy:
+            # Probe when the running job is done
+            self._mic_probe_pending = True
+            return
+        mic = self._selected_hw(self.mic_dd, det.capture)
+        if not mic:
+            return
+        target = self.target()
+
+        def done(caps) -> None:
+            if self.detection is not det or self._selected_hw(self.mic_dd, det.capture) != mic:
+                # The selection changed during the probe, probe the new one
+                self._mic_probe_pending = True
+                return
+            fmt, nch = caps
+            self._apply_capture_caps(fmt, nch)
+            self.log(f"Microphone {mic}: {fmt}, up to {nch} channels")
+
+        self.run_job(f"Probe microphone {mic}", lambda: devices.probe_capture(target, mic), done)
 
     def on_measure(self) -> None:
         """Run the MLS measurement with the selected devices."""

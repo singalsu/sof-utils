@@ -83,6 +83,25 @@ class TestGui(unittest.TestCase):
         self.assertIsNone(self.win.design)
         self.assertFalse(self.win.export_btn.get_sensitive())
 
+    def test_mic_selection_probes_channels(self):
+        from sof_eq import devices
+        pcms = [devices.Pcm(0, 6, "sofhdadsp", "sof-hda-dsp", "DMIC Raw"),
+                devices.Pcm(2, 0, "UMM6", "UMM-6", "USB Audio")]
+        det = devices.Detection([], pcms, None, pcms[1], None, "hw:2,0", "", "", "S16_LE", 2)
+        self.win.detection = det
+        self.win._updating_devices = True
+        self.win.mic_dd.set_model(Gtk.StringList.new(["dmic", "umm6"]))
+        self.win.mic_dd.set_selected(1)
+        self.win._updating_devices = False
+        with mock.patch.object(devices, "probe_capture", return_value=("S32_LE", 4)) as probe:
+            self.win.mic_dd.set_selected(0)
+            self.assertTrue(self._wait(lambda: probe.called and not self.win.busy))
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args[0][1], "hw:0,6")
+        self.assertEqual(self.win.mic_ch_spin.get_value_as_int(), 4)
+        self.assertEqual(self.win.mic_ch_spin.get_range()[1], 4)
+        self.assertEqual(self.win.fmt_dd.get_selected(), 1)
+
     def test_clear(self):
         self.win.clear_measurements()
         self.assertEqual(self.win.checked_measurements(), [])
@@ -95,7 +114,9 @@ class TestGui(unittest.TestCase):
         from sof_eq import devices, prep
         pcms = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog")]
         self.win.detection = devices.Detection(pcms, [], pcms[0], None, "hw:0,0", None, "", "")
+        self.win._updating_devices = True
         self.win.speaker_dd.set_model(Gtk.StringList.new(["hw:0,0"]))
+        self.win._updating_devices = False
         self.win._set_drc_check(True)
         fail = prep.TargetError("amixer failed")
         # The state cannot be read either: show the state before the click
@@ -129,8 +150,11 @@ class TestGui(unittest.TestCase):
         cap = [devices.Pcm(2, 0, "UMM6", "UMM-6", "USB Audio")]
         self.win.detection = devices.Detection(play, cap, play[0], cap[0], "hw:0,0", "hw:2,0",
                                                "", "")
+        self.win._drc_card = 0
+        self.win._updating_devices = True
         self.win.speaker_dd.set_model(Gtk.StringList.new(["hw:0,0"]))
         self.win.mic_dd.set_model(Gtk.StringList.new(["hw:2,0"]))
+        self.win._updating_devices = False
         self.win.prep_check.set_active(True)
         for prep_fail in (False, True):
             self.win._set_drc_check(True)
@@ -152,6 +176,7 @@ class TestGui(unittest.TestCase):
                 devices.Pcm(0, 4, "sofhdadsp", "sof-hda-dsp", "HDMI2")]
         self.assertFalse(self.win.measure_btn.get_sensitive())
         self.win.detection = devices.Detection(pcms, [], None, None, None, None, "", "")
+        self.win._drc_card = 0          # no DRC read job for the selection
         self.win.speaker_dd.set_model(Gtk.StringList.new(["", ""]))
         self.win.speaker_dd.set_selected(1)
         self.assertTrue(self.win.measure_btn.get_sensitive())
@@ -162,6 +187,7 @@ class TestGui(unittest.TestCase):
         hdmi = [devices.Pcm(0, 3, "sofhdadsp", "sof-hda-dsp", "HDMI1")]
         det = devices.Detection(hdmi, [], None, None, None, None, "", "")
         self.win.detection = det
+        self.win._drc_card = 0          # no DRC read job for the selection
         self.win._set_pcm_model(self.win.speaker_dd, det.playback, None,
                                 "(select the speaker)", "(no playback PCMs)")
         # The prompt is selected, not the HDMI PCM
@@ -192,6 +218,27 @@ class TestGui(unittest.TestCase):
             self.assertEqual(self.win.checked_measurements(), [MEAS])
         finally:
             os.unlink(fh.name)
+
+    def test_speaker_card_change_reads_drc(self):
+        from sof_eq import devices, prep
+        pcms = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog"),
+                devices.Pcm(1, 0, "USB", "USB Audio", "USB Audio")]
+        det = devices.Detection(pcms, [], pcms[0], None, "hw:0,0", None, "", "")
+        self.win.detection = det
+        self.win._drc_card = 0
+        self.win._updating_devices = True
+        self.win.speaker_dd.set_model(Gtk.StringList.new(["hda", "usb"]))
+        self.win._updating_devices = False
+        self.win._set_drc_check(True)
+        with mock.patch.object(prep, "get_playback_drc", return_value=None) as get:
+            self.win.speaker_dd.set_selected(1)
+            self.assertTrue(self._wait(lambda: get.called and not self.win.busy))
+        self.assertEqual(get.call_args[0][1], 1)
+        self.assertFalse(self.win.drc_check.get_active())
+        with mock.patch.object(prep, "get_playback_drc", return_value=True) as get:
+            self.win.speaker_dd.set_selected(0)
+            self.assertTrue(self._wait(lambda: get.called and not self.win.busy))
+        self.assertTrue(self.win.drc_check.get_active())
 
     def test_detect_without_drc_state(self):
         from sof_eq import devices, prep
@@ -229,11 +276,38 @@ class TestGui(unittest.TestCase):
     def test_old_gtk_is_refused(self):
         from sof_eq import gui
         with mock.patch.object(gui.Gtk, "get_minor_version", return_value=8), \
+                mock.patch.object(gui, "display_available", return_value=True), \
                 mock.patch.object(gui, "SofEqApp") as app, \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(gui.run_gui(), 1)
         app.assert_not_called()
         self.assertIn("GTK 4.10", out.getvalue())
+
+
+    def test_stale_mic_probe_is_not_applied(self):
+        from sof_eq import devices
+        pcms = [devices.Pcm(0, 6, "sofhdadsp", "sof-hda-dsp", "DMIC Raw"),
+                devices.Pcm(2, 0, "UMM6", "UMM-6", "USB Audio")]
+        det = devices.Detection([], pcms, None, pcms[1], None, "hw:2,0", "", "", "S16_LE", 2)
+        self.win.detection = det
+        self.win._updating_devices = True
+        self.win.mic_dd.set_model(Gtk.StringList.new(["dmic", "umm6"]))
+        self.win.mic_dd.set_selected(1)
+        self.win._updating_devices = False
+        caps = {"hw:0,6": ("S32_LE", 4), "hw:2,0": ("S16_LE", 1)}
+
+        def probe(_target, mic):
+            if mic == "hw:0,6":
+                # The user selects the other microphone during this probe
+                GLib.idle_add(lambda: self.win.mic_dd.set_selected(1) and False)
+                time.sleep(0.2)
+            return caps[mic]
+
+        with mock.patch.object(devices, "probe_capture", side_effect=probe) as pc:
+            self.win.mic_dd.set_selected(0)
+            self.assertTrue(self._wait(lambda: pc.call_count == 2 and not self.win.busy))
+        self.assertEqual([c.args[1] for c in pc.call_args_list], ["hw:0,6", "hw:2,0"])
+        self.assertEqual(self.win.mic_ch_spin.get_value_as_int(), 1)
 
 
 if __name__ == "__main__":
