@@ -11,6 +11,7 @@ from a Hann windowed part of the impulse response around its peak.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
 from typing import List, Optional, Sequence, Tuple
 
@@ -212,6 +213,20 @@ def write_response_txt(path: str, resp: MlsResponse) -> None:
     with open(path, "w", encoding="ascii") as fh:
         for i, fi in enumerate(resp.f):
             fh.write(f"{fi:10.3f}" + "".join(f", {v:8.3f}" for v in resp.m_db[i, :]) + "\n")
+
+
+def read_response_txt(path: str) -> MlsResponse:
+    """Read a [freq, resp...] text file into a response with the traces
+    labeled by the file name."""
+    with open(path, encoding="utf-8") as fh:
+        rows = [r.replace(",", " ").split() for r in fh
+                if r.strip() and not r.lstrip().startswith(("#", "%"))]
+    d = np.array(rows, dtype=float)
+    if d.ndim != 2 or d.shape[1] < 2:
+        raise ValueError(f"{path} must have a frequency column and response columns")
+    name = os.path.splitext(os.path.basename(path))[0]
+    labels = [f"{name} {i + 1}" for i in range(d.shape[1] - 1)]
+    return MlsResponse(d[:, 0], d[:, 1:], labels)
 
 
 @dataclass

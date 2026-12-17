@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=SOF EQ
+GenericName=Speaker EQ Measurement and Design
+Comment=Measure a speaker response and design SOF EQ blobs for ALSA UCM2
+Exec=sof-eq gui
+Icon=audio-speakers
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=SOF;ALSA;UCM;equalizer;EQ;speaker;measurement;
