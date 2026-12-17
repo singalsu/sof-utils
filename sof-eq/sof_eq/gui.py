@@ -147,6 +147,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.design: Optional[DesignResult] = None
         self.meas_rows: List[tuple] = []
         self.busy = False
+        self._updating_devices = False
         self._build_header(ssh)
         self._build_body(data_dir)
         for fn in meas_files or []:
@@ -236,6 +237,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.speaker_dd = Gtk.DropDown.new_from_strings(["(detect first)"])
         r = self._grid_row(grid, r, "Speaker", self.speaker_dd)
         self.mic_dd = Gtk.DropDown.new_from_strings(["(detect first)"])
+        self.mic_dd.connect("notify::selected", lambda _d, _p: self._on_mic_selected())
         r = self._grid_row(grid, r, "Microphone", self.mic_dd)
         self.spk_ch_spin = _spin(1, 8, 1, 2)
         r = self._grid_row(grid, r, "Speaker channels", self.spk_ch_spin)
@@ -528,6 +530,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
             self.detection = det
             if drc is not None:
                 self._set_drc_check(drc)
+            # Selecting the detected microphone must not probe it again
+            self._updating_devices = True
             self.speaker_dd.set_model(Gtk.StringList.new(
                 [self._pcm_label(p) for p in det.playback] or ["(no playback PCMs)"]))
             self.mic_dd.set_model(Gtk.StringList.new(
@@ -536,14 +540,12 @@ class SofEqWindow(Gtk.ApplicationWindow):
                 self.speaker_dd.set_selected(det.playback.index(det.speaker))
             if det.mic in det.capture:
                 self.mic_dd.set_selected(det.capture.index(det.mic))
+            self._updating_devices = False
             if det.vendor:
                 self.vendor_entry.set_text(det.vendor)
             if det.product:
                 self.product_entry.set_text(det.product)
-            if det.mic_channels:
-                self.mic_ch_spin.set_value(det.mic_channels)
-            if det.rec_format in REC_FORMATS:
-                self.fmt_dd.set_selected(REC_FORMATS.index(det.rec_format))
+            self._apply_capture_caps(det.rec_format, det.mic_channels)
             self.log(f"Target {target.name}: DMI {det.vendor or '?'} / {det.product or '?'}")
             self.log(f"Speaker {det.speaker_hw} ({det.speaker.reason if det.speaker else '-'}), "
                      f"microphone {det.mic_hw} ({det.mic.reason if det.mic else '-'}), "
@@ -555,6 +557,33 @@ class SofEqWindow(Gtk.ApplicationWindow):
             self._update_buttons()
 
         self.run_job("Detect devices", work, done)
+
+    def _apply_capture_caps(self, fmt: Optional[str], nch: Optional[int]) -> None:
+        """Default the capture format and channels to the probed device
+        capabilities, the channels to the device maximum."""
+        if nch:
+            self.mic_ch_spin.set_range(1, nch)
+            self.mic_ch_spin.set_value(nch)
+        if fmt in REC_FORMATS:
+            self.fmt_dd.set_selected(REC_FORMATS.index(fmt))
+
+    def _on_mic_selected(self) -> None:
+        """Probe the capture format and channels of a newly selected
+        microphone."""
+        det = self.detection
+        if self._updating_devices or det is None or self.busy:
+            return
+        mic = self._selected_hw(self.mic_dd, det.capture)
+        if not mic:
+            return
+        target = self.target()
+
+        def done(caps) -> None:
+            fmt, nch = caps
+            self._apply_capture_caps(fmt, nch)
+            self.log(f"Microphone {mic}: {fmt}, up to {nch} channels")
+
+        self.run_job(f"Probe microphone {mic}", lambda: devices.probe_capture(target, mic), done)
 
     def on_measure(self) -> None:
         """Run the MLS measurement with the selected devices."""

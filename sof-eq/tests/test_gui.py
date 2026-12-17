@@ -6,6 +6,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
@@ -70,6 +71,25 @@ class TestGui(unittest.TestCase):
             conf = os.path.join(d, "product_configs", "LENOVO", "21AJS29M0Q.conf")
             self.assertTrue(os.path.isfile(conf))
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
+
+    def test_mic_selection_probes_channels(self):
+        from sof_eq import devices
+        pcms = [devices.Pcm(0, 6, "sofhdadsp", "sof-hda-dsp", "DMIC Raw"),
+                devices.Pcm(2, 0, "UMM6", "UMM-6", "USB Audio")]
+        det = devices.Detection([], pcms, None, pcms[1], None, "hw:2,0", "", "", "S16_LE", 2)
+        self.win.detection = det
+        self.win._updating_devices = True
+        self.win.mic_dd.set_model(Gtk.StringList.new(["dmic", "umm6"]))
+        self.win.mic_dd.set_selected(1)
+        self.win._updating_devices = False
+        with mock.patch.object(devices, "probe_capture", return_value=("S32_LE", 4)) as probe:
+            self.win.mic_dd.set_selected(0)
+            self.assertTrue(self._wait(lambda: probe.called and not self.win.busy))
+        probe.assert_called_once()
+        self.assertEqual(probe.call_args[0][1], "hw:0,6")
+        self.assertEqual(self.win.mic_ch_spin.get_value_as_int(), 4)
+        self.assertEqual(self.win.mic_ch_spin.get_range()[1], 4)
+        self.assertEqual(self.win.fmt_dd.get_selected(), 1)
 
     def test_clear(self):
         self.win.clear_measurements()
