@@ -1,0 +1,192 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""IIR EQ fit with the Levy and Steiglitz-McBride methods.
+
+Port of the SOF Octave tool sof_eq_levy_sm_fit.m. The magnitude target is
+made minimum phase with the real cepstrum, optionally on a frequency
+warped axis, then fitted by the weighted equation error method of Levy
+and refined by Steiglitz-McBride iterations that re-weight the equation
+error with 1/|A|^2 of the previous iteration. Unstable poles are reflected
+inside the unit circle. The warped filter is mapped back by substituting
+the allpass for the unit delay.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import List, Sequence
+
+import numpy as np
+from scipy import interpolate, signal
+
+from .parametric import PEQ_HP2, define_parametric_eq
+
+
+@dataclass
+class LevySmOptions:
+    """Options of :func:`levy_sm_fit`, defaults as in sof_ucm2_eq_generate.m."""
+
+    n_bq: int = 3                 # number of biquads to fit, order 2 * n_bq
+    fixed: List[List[float]] = field(default_factory=lambda: [[PEQ_HP2, 80, 0, 0]])
+    fmin: float = 150.0           # fit band in Hz, weight 1
+    fmax: float = 8000.0
+    f_lo: float = 100.0           # soft band edges, weight w_edge, 0 beyond
+    f_hi: float = 12000.0
+    w_edge: float = 0.3
+    noct: float = 1 / 3           # fractional octave smoothing of the target
+    max_boost: float = 12.0       # dB above the 500 Hz - 5 kHz median level
+    dip_db: float = 3.0           # dB above the 1 octave smoothed target
+    lambda_: float = 0.75         # frequency warping, about Bark at 48 kHz
+    iter: int = 10                # Steiglitz-McBride iterations
+    nfft: int = 4096              # uniform frequency grid size
+
+
+@dataclass
+class LevySmInfo:
+    """Smoothed and limited target, its upper limit and the fixed rows
+    response, all on the input frequency grid."""
+
+    d_s: np.ndarray
+    d_max: np.ndarray
+    h_fixed: np.ndarray
+
+
+def smooth_noct(f, x, noct: float, valid) -> np.ndarray:
+    """Mean of ``x`` over +/- noct / 2 octaves around each valid point."""
+    lf = np.log2(np.asarray(f, dtype=float))
+    x = np.asarray(x, dtype=float)
+    valid = np.asarray(valid, dtype=bool)
+    xv = np.where(valid, x, 0.0)
+    cs = np.concatenate([[0.0], np.cumsum(xv)])
+    cn = np.concatenate([[0], np.cumsum(valid.astype(int))])
+    # f is ascending, the window is [lf - noct/2, lf + noct/2]
+    lo = np.searchsorted(lf, lf - noct / 2 - 1e-12, side="left")
+    hi = np.searchsorted(lf, lf + noct / 2 + 1e-12, side="right")
+    y = np.zeros_like(x)
+    cnt = cn[hi] - cn[lo]
+    ok = valid & (cnt > 0)
+    y[ok] = (cs[hi] - cs[lo])[ok] / cnt[ok]
+    return y
+
+
+def _row_db(row, f, fs):
+    z, p, k = define_parametric_eq([row], fs)
+    zz = np.exp(1j * 2 * np.pi * np.asarray(f) / fs)
+    num = k * np.ones(zz.shape, dtype=complex)
+    for zi in z:
+        num *= zz - zi
+    den = np.ones(zz.shape, dtype=complex)
+    for pi_ in p:
+        den *= zz - pi_
+    return 20 * np.log10(np.abs(num / den) + 1e-12)
+
+
+def _minphase(m_db: np.ndarray) -> np.ndarray:
+    n = m_db.size
+    lm = np.log(10 ** (m_db / 20))
+    full = np.concatenate([lm, lm[-2:0:-1]])
+    c = np.real(np.fft.ifft(full))
+    nn = full.size
+    fold = np.zeros(nn)
+    fold[0] = c[0]
+    fold[1:nn // 2] = 2 * c[1:nn // 2]
+    fold[nn // 2] = c[nn // 2]
+    return np.exp(np.fft.fft(fold))[:n]
+
+
+def _levy_fit(h, w, nb: int, na: int, wt):
+    zk = np.exp(-1j * w)
+    m = np.hstack([zk[:, None] ** np.arange(nb + 1),
+                   -h[:, None] * zk[:, None] ** np.arange(1, na + 1)])
+    sw = np.sqrt(wt)
+    m = m * sw[:, None]
+    r = h * sw
+    x, *_ = np.linalg.lstsq(np.vstack([m.real, m.imag]), np.concatenate([r.real, r.imag]),
+                            rcond=None)
+    return x[:nb + 1], np.concatenate([[1.0], x[nb + 1:]])
+
+
+def _polystab(a):
+    r = np.roots(a)
+    k = np.abs(r) > 1
+    r[k] = 1 / np.conj(r[k])
+    # np.poly() of no roots is a scalar, keep a polynomial for n_bq = 0
+    return a[0] * np.atleast_1d(np.real(np.poly(r)))
+
+
+def _dewarp(c, lam: float):
+    n = c.size - 1
+    q = np.zeros(n + 1)
+    for kk in range(n + 1):
+        t = np.array([1.0])
+        for _ in range(kk):
+            t = np.convolve(t, [-lam, 1])
+        for _ in range(n - kk):
+            t = np.convolve(t, [1, -lam])
+        q = q + c[kk] * t
+    return q
+
+
+def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
+                opt: LevySmOptions = None):
+    """Fit an IIR EQ to the desired response ``d_db`` (target minus
+    measurement) on the log spaced frequency grid ``f``.
+
+    Returns (z, p, k, info) with the zeros, poles and gain of the fitted
+    filter without the fixed rows, overall level free.
+    """
+    if opt is None:
+        opt = LevySmOptions()
+    if opt.n_bq < 0:
+        raise ValueError(f"The number of fitted biquads must not be negative: {opt.n_bq}")
+    f = np.asarray(f, dtype=float).ravel()
+    d_db = np.asarray(d_db, dtype=float).ravel()
+    valid = np.isfinite(d_db)
+    d_s = smooth_noct(f, d_db, opt.noct, valid)
+    jm = valid & (f >= 500) & (f <= 5000)
+    ref = np.median(d_s[jm])
+    d_max = (ref + opt.max_boost) * np.ones(f.shape)
+    d_s[valid] = np.minimum(d_s[valid], d_max[valid])
+    if np.isfinite(opt.dip_db):
+        d_1 = smooth_noct(f, d_s, 1, valid)
+        d_max[valid] = np.minimum(d_max[valid], d_1[valid] + opt.dip_db)
+        d_s[valid] = np.minimum(d_s[valid], d_max[valid])
+    h_fixed = np.zeros(f.shape)
+    for row in opt.fixed:
+        h_fixed += _row_db(row, f, fs)
+    d_fit = d_s - h_fixed
+
+    # Uniform grid in the warped frequency domain, nu in 0..pi
+    n = opt.nfft
+    nu = np.linspace(0, np.pi, n)
+    lam = opt.lambda_
+    w = nu - 2 * np.arctan(lam * np.sin(nu) / (1 + lam * np.cos(nu)))
+    fw = w * fs / (2 * np.pi)
+    lf = np.log(f[valid])
+    # The target is held beyond the soft band edges, or beyond the fit band
+    # if that is wider, it has full weight up to its edges
+    fq = np.minimum(np.maximum(fw, min(opt.f_lo, opt.fmin)), max(opt.f_hi, opt.fmax))
+    ip = interpolate.interp1d(lf, d_fit[valid], kind="linear", fill_value="extrapolate",
+                              assume_sorted=True)
+    m_db = ip(np.log(np.maximum(fq, f[valid][0])))
+    wt = np.zeros(n)
+    wt[(fw >= opt.f_lo) & (fw <= opt.f_hi)] = opt.w_edge
+    wt[(fw >= opt.fmin) & (fw <= opt.fmax)] = 1
+    if lam == 0:
+        wt = wt / np.maximum(fw, opt.f_lo)
+        wt = wt / np.max(wt)
+
+    h = _minphase(m_db)
+    nb = 2 * opt.n_bq
+    b, a = _levy_fit(h, nu, nb, nb, wt)
+    a = _polystab(a)
+    for _ in range(opt.iter):
+        ea = np.abs(np.polyval(a[::-1], np.exp(-1j * nu)))
+        b, a = _levy_fit(h, nu, nb, nb, wt / np.maximum(ea, 1e-6) ** 2)
+        a = _polystab(a)
+    if lam != 0:
+        b = _dewarp(b, lam)
+        a = _dewarp(a, lam)
+        b = b / a[0]
+        a = a / a[0]
+    z, p, k = signal.tf2zpk(b, a)
+    return z, p, float(k), LevySmInfo(d_s, d_max, h_fixed)
