@@ -83,7 +83,34 @@ class TestCli(unittest.TestCase):
 
     def test_help(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
+            with self.assertRaises(SystemExit) as cm:
+                main(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn("design", out.getvalue())
+
+    def test_default_starts_gui(self):
+        try:
+            from sof_eq import gui
+        except (ImportError, ValueError):
+            self.skipTest("GTK4 PyGObject is not available")
+        with mock.patch.object(gui, "display_available", return_value=True), \
+                mock.patch.object(gui, "run_gui", return_value=0) as run:
             self.assertEqual(main([]), 0)
+        run.assert_called_once_with()
+
+    def test_default_without_display_shows_help(self):
+        try:
+            from sof_eq import gui
+        except (ImportError, ValueError):
+            gui = None
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            if gui is None:
+                self.assertEqual(main([]), 0)
+            else:
+                with mock.patch.object(gui, "display_available", return_value=False), \
+                        mock.patch.object(gui, "run_gui") as run:
+                    self.assertEqual(main([]), 0)
+                run.assert_not_called()
         self.assertIn("design", out.getvalue())
 
     def test_selftest_command(self):

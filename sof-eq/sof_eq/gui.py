@@ -905,10 +905,15 @@ class SofEqApp(Gtk.Application):
         self.win.present()
 
 
+def display_available() -> bool:
+    """True if GTK can open a display."""
+    return bool(Gtk.init_check()) and Gdk.Display.get_default() is not None
+
+
 def run_gui(ssh: Optional[str] = None, data_dir: str = "sof_eq_data",
             meas_files: Optional[List[str]] = None, detect: bool = True) -> int:
     """Start the GUI, returns the exit status."""
-    if not Gtk.init_check() or Gdk.Display.get_default() is None:
+    if not display_available():
         print("sof-eq: no display available for the GUI")
         return 1
     have = (Gtk.get_major_version(), Gtk.get_minor_version())
