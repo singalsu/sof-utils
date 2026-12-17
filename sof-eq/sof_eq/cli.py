@@ -40,6 +40,9 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                    help="number of fitted IIR biquads, plus the HP2 (default: 3)")
     p.add_argument("--highpass", type=float, default=80.0, metavar="HZ",
                    help="fixed IIR high-pass and target high-pass frequency (default: 80)")
+    p.add_argument("--headroom", type=float, default=1.0, metavar="DB",
+                   help="EQ output peak of the IEC 60268-1 programme signal under full scale "
+                        "(default: 1)")
     p.add_argument("--correct-from", type=float, metavar="HZ",
                    help="no EQ correction below HZ, the target is held at its level there")
     p.add_argument("--correct-up-to", type=float, metavar="HZ",
@@ -164,7 +167,7 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,
-                   blob_root=args.blob_root)
+                   blob_root=args.blob_root, headroom_db=args.headroom)
     if plot_dir:
         from .plot import design_specs
         os.makedirs(plot_dir, exist_ok=True)
