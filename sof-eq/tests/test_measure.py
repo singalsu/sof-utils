@@ -6,6 +6,7 @@ import io
 import os
 import sys
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -13,7 +14,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import octave_ref as ref  # noqa: E402
-from sof_eq import devices, mls, wavio  # noqa: E402
+from sof_eq import devices, mls, prep, wavio  # noqa: E402
 
 APLAY_L = """**** List of PLAYBACK Hardware Devices ****
 card 0: sofhdadsp [sof-hda-dsp], device 0: HDA Analog (*) []
@@ -79,6 +80,19 @@ class TestDevices(unittest.TestCase):
             "card 2: UMM6 [UMM-6], device 0: USB Audio [USB Audio]\n", ""))
         mic = devices.pick_mic(pcms)
         self.assertEqual((mic.hw, mic.reason), ("hw:0,6", "sof-dmic"))
+
+
+
+class TestPrep(unittest.TestCase):
+    def test_prep_speaker_and_mic_cards_once(self):
+        with mock.patch.object(prep, "prep_passthrough") as pp:
+            self.assertEqual(prep.prep_devices(None, ["hw:0,0", "hw:0,6"], log=lambda s: None),
+                             [0])
+            self.assertEqual(pp.call_count, 1)
+            pp.reset_mock()
+            self.assertEqual(prep.prep_devices(None, ["hw:0,0", "plughw:2,0", "default"],
+                                               log=lambda s: None), [0, 2])
+            self.assertEqual([c.args[1] for c in pp.call_args_list], [0, 2])
 
 
 if __name__ == "__main__":

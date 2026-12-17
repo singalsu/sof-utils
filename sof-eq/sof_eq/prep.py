@@ -151,3 +151,20 @@ def get_playback_drc(target: Target, card: int) -> Optional[bool]:
             if m:
                 state = bool(state) or m.group(1) == "on"
     return state
+
+
+def prep_devices(target: Target, pcms: List[str],
+                 log: Callable[[str], None] = print) -> List[int]:
+    """Prep the cards of the speaker and microphone PCMs, e.g. hw:0,0 and
+    hw:0,6, each card once. With a laptop DMIC as the microphone this sets
+    the capture IIR to pass-through and switches off the capture DRC and
+    the TDFB beamformer, the beam-off filters of the TDFB blob are used.
+    Returns the prepped card numbers."""
+    cards: List[int] = []
+    for hw in pcms:
+        m = re.match(r"^(?:plug)?hw:(\d+)", hw or "")
+        if m and int(m.group(1)) not in cards:
+            cards.append(int(m.group(1)))
+    for card in cards:
+        prep_passthrough(target, card, log=log)
+    return cards

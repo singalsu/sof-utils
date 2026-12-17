@@ -26,9 +26,11 @@ same as with the Octave tools.
   (UMM-6, UMIK, miniDSP, EMM-6, ECM8000) preferred and webcams skipped. The
   capture format and channels are probed with `arecord --dump-hw-params`.
 - **DSP prep** (`--prep`): the SOF IIR and FIR EQ bytes controls of the
-  speaker card get a pass-through blob with `sof-ctl` and the DRC, MBDRC and
-  TDFB switches are turned off with `amixer`, so that the measurement is not
-  affected by the active processing. The previous settings are not
+  speaker and microphone cards get a pass-through blob with `sof-ctl` and
+  the DRC, MBDRC and TDFB switches are turned off with `amixer`, so that the
+  measurement is not affected by the active processing. With a laptop DMIC
+  as the microphone this also bypasses the capture IIR, DRC and the TDFB
+  beamformer (the beam-off filters of the TDFB blob are used). The previous settings are not
   restored, UCM sets them again when the device is enabled the next time.
 - **Microphone calibration** files (`--cal`) with `<Hz> <dB>` lines.
 - **EQ design**: a fixed 2nd order high-pass at 80 Hz and three IIR biquads

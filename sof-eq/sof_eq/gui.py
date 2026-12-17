@@ -257,9 +257,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "Data directory", self.dir_entry)
         self.prep_check = Gtk.CheckButton(label="Prep: EQs pass-through, DRC/TDFB off", active=True)
         self.prep_check.set_tooltip_text("Program pass-through EQ blobs and switch off the DRC, "
-                                         "MBDRC and TDFB of the speaker card before measuring. "
-                                         "Not restored, UCM sets them again when the device is "
-                                         "enabled.")
+                                         "MBDRC and TDFB beamformer of the speaker and microphone "
+                                         "cards before measuring, e.g. for a laptop DMIC as the "
+                                         "microphone. Not restored, UCM sets them again when the "
+                                         "device is enabled.")
         grid.attach(self.prep_check, 0, r, 2, 1)
         r += 1
 
@@ -611,9 +612,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
 
         def work():
             if do_prep:
-                card = devices.card_of(spk)
-                if card is not None:
-                    prep.prep_passthrough(target, card, log=self.log)
+                prep.prep_devices(target, [spk, mic], log=self.log)
             res = measure.measure(target, cfg, log=self.log)
             meas_id = measure.unique_id(data_dir, base_id)
             files = measure.save_result(res, data_dir, meas_id)
