@@ -267,9 +267,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "Data directory", self.dir_entry)
         self.prep_check = Gtk.CheckButton(label="Prep: EQs pass-through, DRC/TDFB off", active=True)
         self.prep_check.set_tooltip_text("Program pass-through EQ blobs and switch off the DRC, "
-                                         "MBDRC and TDFB of the speaker card before measuring. "
-                                         "Not restored, UCM sets them again when the device is "
-                                         "enabled.")
+                                         "MBDRC and TDFB beamformer of the speaker and microphone "
+                                         "cards before measuring, e.g. for a laptop DMIC as the "
+                                         "microphone. Not restored, UCM sets them again when the "
+                                         "device is enabled.")
         grid.attach(self.prep_check, 0, r, 2, 1)
         r += 1
 
@@ -725,13 +726,15 @@ class SofEqWindow(Gtk.ApplicationWindow):
 
         def work():
             if do_prep:
-                card = devices.card_of(spk)
-                if card is not None:
-                    try:
-                        prep.prep_passthrough(target, card, log=self.log)
-                    finally:
-                        # Show the DRC state also if the prep or the
-                        # measurement fails after the DRC was switched off
+                # A PrepError stops the job, the measurement would include
+                # the DSP processing
+                try:
+                    prep.prep_devices(target, [spk, mic], log=self.log)
+                finally:
+                    # Show the DRC state also if the prep or the
+                    # measurement fails after the DRC was switched off
+                    card = devices.card_of(spk)
+                    if card is not None:
                         self._post_drc_state(target, card)
             res = measure.measure(target, cfg, log=self.log)
             meas_id = measure.unique_id(data_dir, base_id)

@@ -313,6 +313,7 @@ class TestDevices(unittest.TestCase):
         self.assertEqual((mic.hw, mic.reason), ("hw:0,6", "sof-dmic"))
 
 
+
 # amixer -c 0 controls of a laptop with HDA analog playback and DMIC
 AMIXER_CONTROLS = """numid=41,iface=MIXER,name='Analog Capture IIR Eq'
 numid=47,iface=MIXER,name='DMIC0 Capture IIR Eq'
@@ -363,6 +364,21 @@ class FakeTarget(Target):
 
 
 class TestPrep(unittest.TestCase):
+    def test_prep_speaker_and_mic_cards_once(self):
+        with mock.patch.object(prep, "prep_passthrough") as pp:
+            self.assertEqual(prep.prep_devices(None, ["hw:0,0", "hw:0,6"], log=lambda s: None),
+                             [0])
+            self.assertEqual(pp.call_count, 1)
+            pp.reset_mock()
+            self.assertEqual(prep.prep_devices(None, ["hw:0,0", "plughw:2,0", None],
+                                               log=lambda s: None), [0, 2])
+            self.assertEqual([c.args[1] for c in pp.call_args_list], [0, 2])
+            # A PCM without a card number fails before any card is prepped
+            pp.reset_mock()
+            with self.assertRaises(prep.PrepError):
+                prep.prep_devices(None, ["default", "hw:2,0"], log=lambda s: None)
+            pp.assert_not_called()
+
     def test_unique_temp_files_removed(self):
         t = FakeTarget()
         prep.prep_passthrough(t, 0, log=lambda s: None)
@@ -377,7 +393,7 @@ class TestPrep(unittest.TestCase):
     def test_prep_failure_raises(self):
         t = FakeTarget(fail=[r"^sof-ctl .*Playback IIR Eq bytes -s"])
         with self.assertRaises(prep.PrepError) as cm:
-            prep.prep_passthrough(t, 0, log=lambda s: None)
+            prep.prep_devices(t, ["hw:0,0"], log=lambda s: None)
         self.assertIn("Post Mixer Analog Playback IIR Eq bytes", str(cm.exception))
         self.assertEqual(t.files, {})
         t = FakeTarget(fail=[r"^amixer .*DRC switch off"])
@@ -389,7 +405,6 @@ class TestPrep(unittest.TestCase):
         self.assertIn("Post Mixer Analog Playback FIR Eq bytes", str(cm.exception))
         self.assertEqual(prep.prep_passthrough(FakeTarget(), 0, log=lambda s: None)[0],
                          "Prep: card=hw:0")
-
 
     def test_live_eq_controls(self):
         ctls = prep.list_controls(FakeTarget(), 0)
