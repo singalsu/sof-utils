@@ -1,0 +1,128 @@
+# SOF EQ (`sof-eq`)
+
+**SOF EQ** measures the frequency response of a device speaker with a
+maximum length sequence (MLS) and a measurement microphone, and designs a
+speaker equalizer for the SOF EQ IIR and EQ FIR components. The result is
+a set of IPC4 configuration blobs and an ALSA UCM2 product configuration
+that applies them automatically on the device model.
+
+It is a Python port of the SOF Octave tools in `src/audio/eq_iir/tune/`
+of the SOF firmware repository (`sof_mls_freq_resp.m`,
+`sof_mls_freq_resp_local.sh` and `sof_ucm2_eq_generate.m` with their
+helpers). The quantized biquads, the fitted IIR and the FIR shapes are the
+same as with the Octave tools.
+
+---
+
+## Features
+
+- **MLS measurement** of every speaker channel to every microphone channel
+  with `aplay` and `arecord`, on the local machine or on a device over SSH.
+  Chirp markers locate the test signal in the capture, the impulse response
+  is computed by cross-correlation and the frequency response from a 10 ms
+  Hann window around its peak.
+- **Device detection**: the speaker PCM from `aplay -l` and the
+  microphone from `arecord -l`, a calibrated USB measurement microphone
+  (UMM-6, UMIK, miniDSP, EMM-6, ECM8000) preferred and webcams skipped. The
+  capture format and channels are probed with `arecord --dump-hw-params`.
+- **DSP prep** (`--prep`): the SOF IIR and FIR EQ bytes controls of the
+  speaker card get a pass-through blob with `sof-ctl` and the DRC, MBDRC and
+  TDFB switches are turned off with `amixer`, so that the measurement is not
+  affected by the active processing. The previous settings are not
+  restored, UCM sets them again when the device is enabled the next time.
+- **Microphone calibration** files (`--cal`) with `<Hz> <dB>` lines, covering at least
+  100 Hz - 12 kHz.
+- **EQ design**: a fixed 2nd order high-pass at 80 Hz and three IIR biquads
+  fitted with the Levy equation error method and Steiglitz-McBride
+  iterations on a frequency warped axis, then a 63 tap minimum phase FIR
+  for the 400 Hz - 7 kHz residual (linear phase if the minimum phase design
+  deviates more from the target). The target is band limited with a
+  high-pass at 80 Hz and a low-pass at 10 kHz. Boosts are limited to 12 dB
+  over the mid band level and narrow boosts to 3 dB over the 1 octave
+  smoothed response, so that position dependent notches are not filled.
+- **Level setting**: the IIR and FIR levels and the biquad scaling use the
+  IEC 60268-1 simulated programme signal at 0 dBFS peak, the EQ output
+  stays 1 dB under full scale. The EQ mostly attenuates; a DRC after it is
+  expected to restore the level. The quantized blobs are checked with an
+  independent programme signal.
+- **Outputs**: UCM2 `cset-tlv` binary blobs, `sof-ctl` text blobs for
+  manual testing, a UCM2 product configuration that defines the blobs for
+  both the HDA analog (`PostMixerAnalogPlayback<Endpoint>...`) and the
+  SoundWire (`PostMixer<Endpoint>Playback...`) endpoints, and PNG plots.
+  The EQ of each endpoint has its own section in the product
+  configuration, exporting e.g. a speaker EQ keeps a headphone EQ in it.
+
+---
+
+## Usage
+
+```bash
+# Measure the local speaker and design the EQ in one go:
+./sof-eq run --prep
+
+# Measure only, then design from one or more measurements:
+./sof-eq measure --prep --dir data
+./sof-eq design --vendor ACME --product LAPTOP-1 --plots data data/mls-*.txt
+
+# Measure a device over SSH:
+./sof-eq run --ssh root@dut --prep
+
+# Check the detected devices without playing anything:
+./sof-eq measure --dry-run
+
+# Check the MLS analysis with a simulated response:
+./sof-eq selftest
+```
+
+The vendor and product names are the DMI `sys_vendor` and `product_name`
+values of the device (`/sys/devices/virtual/dmi/id/`), `run` reads them
+from the measured device. The design writes:
+
+```
+ucm2_blobs_sof/ipc4/eq_iir/<endpoint>_<vendor>_<product>_iir.bin
+ucm2_blobs_sof/ipc4/eq_fir/<endpoint>_<vendor>_<product>_fir.bin
+ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf
+ucm2_blobs_sof/sof-ctl/eq_{iir,fir}/<endpoint>_<vendor>_<product>_{iir,fir}.txt
+```
+
+Install by copying `ipc4/` and the product config into the UCM2
+`blobs/sof/` directory, usually `/usr/share/alsa/ucm2/blobs/sof/`, and
+restart the audio server, e.g. `systemctl --user restart wireplumber
+pipewire`. A self-built alsa-lib may use `/usr/local/share/alsa/ucm2/`.
+Do not overwrite an installed product config, it may have the EQ of
+another endpoint or other settings. Each endpoint EQ is written between
+`# sof-eq <endpoint> EQ begin` and `end` lines, copy that section into the
+installed file, or export into the `blobs/sof/` directory directly, then
+the export replaces only the section of the endpoint. The export prints
+the commands, with `cp -n` for the product config:
+
+```
+sudo mkdir -p '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>'
+sudo cp -r ucm2_blobs_sof/ipc4 /usr/share/alsa/ucm2/blobs/sof/
+sudo cp -n 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf' \
+    '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf'
+```
+
+Notes for the measurement:
+
+- The speaker must be audible from the PCM. If UCM has muted the codec
+  speaker, e.g. because an HDMI display took the default output, enable it
+  first, e.g. `amixer -c 0 sset Speaker on`.
+- Aim for a capture peak level between -30 and -1 dBFS, the measurement
+  prints a warning outside it. Adjust the speaker volume control.
+- The programme signal phases are random, the EQ level can differ by a few
+  tenths of a dB from the Octave tool design of the same measurement.
+
+---
+
+## Requirements
+
+Python 3.10 or newer with NumPy, SciPy and pycairo
+(`python3-numpy python3-scipy python3-cairo` on Debian and Ubuntu), and
+`alsa-utils` and `sof-ctl` on the measured device.
+
+---
+
+## License
+
+SPDX-License-Identifier: `BSD-3-Clause`

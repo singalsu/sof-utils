@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import os
 import re
-from typing import Optional
+import shlex
+from typing import List, Optional
 
 import numpy as np
 
@@ -169,3 +170,28 @@ def write_product_conf(path: str, text: str, endpoint: Optional[str] = None) -> 
         text = merge_product_conf(old, endpoint, text)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
+
+
+def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: str,
+                 endpoint: str) -> List[str]:
+    """Return the lines that tell how to install an export from ``out_root``
+    into the UCM2 ``blob_root``.
+
+    The blobs are copied as such. The product configuration is copied with
+    ``cp -n`` so that an installed file, e.g. with the EQ of another
+    endpoint, is not replaced, because the merge of the endpoint sections
+    is done only within ``out_root``.
+    """
+    q = shlex.quote
+    conf = os.path.join("product_configs", sys_vendor, f"{product_name}.conf")
+    begin, end = _section_markers(endpoint)
+    return [
+        f"To install, copy the blobs and the product config into {blob_root}/, e.g.",
+        # mkdir first: cp -r into a missing blob_root would drop the ipc4/ level
+        f"    sudo mkdir -p {q(os.path.dirname(os.path.join(blob_root, conf)))}",
+        f"    sudo cp -r {q(os.path.join(out_root, 'ipc4'))} {q(blob_root)}/",
+        f"    sudo cp -n {q(os.path.join(out_root, conf))} {q(os.path.join(blob_root, conf))}",
+        f"cp -n does not replace an existing {conf}. If it exists, copy the",
+        f"lines from '{begin}' to '{end}' into it, or export into {blob_root}/",
+        "directly so that the export merges the section into it.",
+    ]

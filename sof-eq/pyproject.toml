@@ -1,0 +1,48 @@
+# SPDX-License-Identifier: BSD-3-Clause
+
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sof-eq"
+version = "0.1.0"
+description = "SOF EQ — Speaker Response Measurement & ALSA UCM2 EQ Blob Generator"
+readme = "README.md"
+license = { text = "BSD-3-Clause" }
+requires-python = ">=3.10"
+authors = [
+    { name = "Seppo Ingalsuo", email = "seppo.ingalsuo@linux.intel.com" },
+]
+keywords = ["sof", "sound-open-firmware", "alsa", "ucm2", "equalizer", "eq", "mls"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: BSD License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Multimedia :: Sound/Audio :: Analysis",
+]
+dependencies = [
+    "numpy>=1.21",
+    "scipy>=1.8",
+    "pycairo>=1.20.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/thesofproject/sof-utils"
+Repository = "https://github.com/thesofproject/sof-utils"
+Issues = "https://github.com/thesofproject/sof-utils/issues"
+
+[project.scripts]
+sof-eq = "sof_eq.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["sof_eq*"]

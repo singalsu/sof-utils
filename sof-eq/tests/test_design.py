@@ -174,6 +174,21 @@ class TestProductConf(unittest.TestCase):
             self.assertIn("new_iir", new)
 
 
+class TestInstallHint(unittest.TestCase):
+    def test_conf_is_not_overwritten(self):
+        from sof_eq import ucm_conf
+        lines = ucm_conf.install_hint("out", "/ucm/blobs/sof", "Dell Inc.", "Precision 5490",
+                                      "speaker")
+        text = "\n".join(lines)
+        self.assertIn("sudo cp -r out/ipc4 /ucm/blobs/sof/", text)
+        self.assertIn("sudo cp -n 'out/product_configs/Dell Inc./Precision 5490.conf' "
+                      "'/ucm/blobs/sof/product_configs/Dell Inc./Precision 5490.conf'", text)
+        self.assertNotIn("cp -r out/product_configs", text)
+        self.assertIn("# sof-eq speaker EQ begin", text)
+        # The directories first, cp -r into a missing blob root drops ipc4/
+        self.assertLess(text.index("sudo mkdir -p"), text.index("sudo cp -r"))
+
+
 class TestNames(unittest.TestCase):
     def test_validation(self):
         from sof_eq import ucm_conf
