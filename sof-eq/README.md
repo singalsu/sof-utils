@@ -35,19 +35,21 @@ same as with the Octave tools.
   restored, UCM sets them again when the device is enabled the next time.
 - **Microphone calibration** files (`--cal`) with `<Hz> <dB>` lines, covering at least
   100 Hz - 12 kHz.
-- **EQ design**: a fixed 2nd order high-pass at 80 Hz and three IIR biquads
+- **EQ design**: a fixed 2nd order high-pass at 80 Hz (`--highpass HZ`,
+  GUI: High-pass) and three IIR biquads
   fitted with the Levy equation error method and Steiglitz-McBride
   iterations on a frequency warped axis, then a 63 tap minimum phase FIR
   for the 400 Hz - 7 kHz residual (linear phase if the minimum phase design
-  deviates more from the target). The target is band limited with a
-  high-pass at 80 Hz and a low-pass at 10 kHz. Boosts are limited to 12 dB
+  deviates more from the target). The target is band limited with the
+  same high-pass and a low-pass at 10 kHz. Boosts are limited to 12 dB
   over the mid band level and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.
-  With `--correct-up-to HZ` (GUI: Correct up to) the EQ does not correct
-  above HZ, the target is held at its level there, e.g. when the
-  microphone response is not reliable at high frequencies. The IIR fit
-  band alone does not do that, the fit follows the target with a lower
-  weight up to 12 kHz.
+  With `--correct-from HZ` and `--correct-up-to HZ` (GUI: Correct) the EQ
+  does not correct below and above those frequencies, the target is held
+  at its level there, e.g. to leave the bass alone or when the microphone
+  response is not reliable at high frequencies. The FIR band is limited to
+  the same range. The IIR fit band alone does not do that, the fit follows
+  the target with a lower weight from 100 Hz up to 12 kHz.
 - **Level setting**: the IIR and FIR levels and the biquad scaling use the
   IEC 60268-1 simulated programme signal at 0 dBFS peak, the EQ output
   stays 1 dB under full scale. The EQ mostly attenuates; a DRC after it is

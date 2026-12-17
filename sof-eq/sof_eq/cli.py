@@ -38,6 +38,10 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                    help="output directory for the UCM2 blobs tree (default: ucm2_blobs_sof)")
     p.add_argument("--n-bq", type=int, default=3,
                    help="number of fitted IIR biquads, plus the HP2 (default: 3)")
+    p.add_argument("--highpass", type=float, default=80.0, metavar="HZ",
+                   help="fixed IIR high-pass and target high-pass frequency (default: 80)")
+    p.add_argument("--correct-from", type=float, metavar="HZ",
+                   help="no EQ correction below HZ, the target is held at its level there")
     p.add_argument("--correct-up-to", type=float, metavar="HZ",
                    help="no EQ correction above HZ, the target is held at its level there")
     p.add_argument("--blob-root", default="/usr/share/alsa/ucm2/blobs/sof",
@@ -157,7 +161,8 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if not args.vendor or not args.product:
         print("DMI vendor and product are needed, use --vendor and --product", file=sys.stderr)
         return 2
-    opt = LevySmOptions(n_bq=args.n_bq, f_flat=args.correct_up_to)
+    opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass,
+                        f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,
                    blob_root=args.blob_root)
     if plot_dir:

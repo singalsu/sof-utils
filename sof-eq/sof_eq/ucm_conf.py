@@ -98,13 +98,17 @@ def product_conf_text(sys_vendor: str, product_name: str, endpoint: str, base: s
         for pi_ in p[p.imag >= 0]:
             out.append(f"#     f = {abs(np.angle(pi_)) * eq.fs / (2 * np.pi):7.1f} Hz  "
                        f"r = {abs(pi_):.4f}")
-    out += ["#",
-            "# FIR parameters:",
-            f"#     length      = {eq.fir_length} taps",
-            f"#     kaiser beta = {eq.fir_beta:g}",
-            f"#     minph       = {eq.fir_minph_used}",
-            f"#     band        = [{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz",
-            "",
+    if eq.enable_fir:
+        out += ["#",
+                "# FIR parameters:",
+                f"#     length      = {eq.fir_length} taps",
+                f"#     kaiser beta = {eq.fir_beta:g}",
+                f"#     minph       = {eq.fir_minph_used}",
+                f"#     band        = [{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz"]
+    else:
+        out += ["#",
+                "# FIR: pass-through, the correction range is outside the FIR band"]
+    out += ["",
             "# HDA analog endpoint",
             f'Define.PostMixerAnalogPlayback{ep}IirBlob {iir_q}',
             f'Define.PostMixerAnalogPlayback{ep}FirBlob {fir_q}',

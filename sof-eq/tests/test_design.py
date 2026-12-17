@@ -134,14 +134,60 @@ class TestMeasurementFile(unittest.TestCase):
 
 
 class TestCorrectionLimit(unittest.TestCase):
-    def test_no_correction_above_limit(self):
+    def test_correction_range_outside_the_fir_band(self):
+        # The IIR corrects, the FIR is a pass-through
+        from sof_eq import ucm_conf
         meas = generate.load_measurement(MEAS, verbose=False)
-        opt = generate.LevySmOptions(f_flat=5000)
-        eq = generate.design_blobs(meas, opt, None, verbose=False).eq
+        for opt in (generate.LevySmOptions(f_correct_lo=8000),
+                    generate.LevySmOptions(f_correct_hi=300)):
+            res = generate.design_blobs(meas, opt, None, verbose=False)
+            self.assertFalse(res.eq.enable_fir)
+            np.testing.assert_array_equal(res.eq.b_fir, [1.0])
+            conf = ucm_conf.product_conf_text("ACME", "L", "speaker", "x", res.eq)
+            self.assertIn("FIR: pass-through", conf)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.meas = generate.load_measurement(MEAS, verbose=False)
+
+    def test_no_correction_above_limit(self):
+        opt = generate.LevySmOptions(f_correct_hi=5000)
+        eq = generate.design_blobs(self.meas, opt, None, verbose=False).eq
         k = (eq.f > 6000) & (eq.f < 16000)
         self.assertLess(np.ptp(eq.tot_eq_db[k]), 1.0)
         self.assertEqual(eq.fmax_fir, 5000)
         self.assertIsNotNone(eq.fit_target_db)
+
+    def test_no_correction_below_limit(self):
+        # The fit band edge alone does not stop the bass boost, the fit
+        # follows the target with a lower weight down to 100 Hz
+        opt = generate.LevySmOptions(f_correct_lo=1000)
+        eq = generate.design_blobs(self.meas, opt, generate.FirOptions(), verbose=False).eq
+        k = (eq.f > 150) & (eq.f < 800)
+        self.assertLess(np.ptp(eq.tot_eq_db[k]), 1.5)
+        self.assertEqual(eq.fmin_fir, 1000)
+        # The fixed high-pass still cuts below the correction range
+        k40 = np.argmin(np.abs(eq.f - 40))
+        k1k = np.argmin(np.abs(eq.f - 1000))
+        self.assertLess(eq.tot_eq_db[k40] - eq.tot_eq_db[k1k], -6.0)
+        default = generate.design_eq(self.meas, generate.LevySmOptions(), verbose=False)
+        self.assertGreater(np.ptp(default.tot_eq_db[k]), 5.0)
+
+    def test_empty_range(self):
+        opt = generate.LevySmOptions(f_correct_lo=3000, f_correct_hi=2000)
+        with self.assertRaises(ValueError):
+            generate.design_eq(self.meas, opt, verbose=False)
+
+    def test_highpass(self):
+        opt = generate.LevySmOptions(highpass=150)
+        eq = generate.design_eq(self.meas, opt, verbose=False)
+        self.assertEqual(eq.peq, [[parametric.PEQ_HP2, 150, 0, 0]])
+        self.assertEqual(eq.parametric_target_response[0], [parametric.PEQ_HP2, 150, 0, 0])
+        k100 = np.argmin(np.abs(eq.f - 100))
+        k1k = np.argmin(np.abs(eq.f - 1000))
+        hp = eq.tot_eq_db[k100] - eq.tot_eq_db[k1k]
+        default = generate.design_eq(self.meas, generate.LevySmOptions(), verbose=False)
+        self.assertLess(hp, default.tot_eq_db[k100] - default.tot_eq_db[k1k] - 3.0)
 
 
 class TestProductConf(unittest.TestCase):

@@ -83,6 +83,17 @@ class TestGui(unittest.TestCase):
         self.assertIsNone(self.win.design)
         self.assertFalse(self.win.export_btn.get_sensitive())
 
+    def test_design_options(self):
+        opt, fir = self.win._design_options()
+        self.assertEqual(opt.highpass, 80)
+        self.assertIsNone(opt.f_correct_lo)
+        self.assertIsNone(opt.f_correct_hi)
+        self.win.hp_spin.set_value(120)
+        self.win.corr_lo_spin.set_value(300)
+        self.win.corr_hi_spin.set_value(6000)
+        opt, fir = self.win._design_options()
+        self.assertEqual((opt.highpass, opt.f_correct_lo, opt.f_correct_hi), (120, 300, 6000))
+
     def test_mic_selection_probes_channels(self):
         from sof_eq import devices
         pcms = [devices.Pcm(0, 6, "sofhdadsp", "sof-hda-dsp", "DMIC Raw"),
