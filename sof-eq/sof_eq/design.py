@@ -87,6 +87,8 @@ class EqDesign:
     m_eqd_s: Optional[np.ndarray] = None
     m_eq_loss: float = 0.0
     fir_deviation: Optional[tuple] = None
+    # Smoothed and limited desired EQ response of the IIR fit
+    fit_target_db: Optional[np.ndarray] = None
 
     def copy(self) -> "EqDesign":
         """Return a shallow copy with copied arrays."""

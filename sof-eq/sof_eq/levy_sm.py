@@ -13,7 +13,7 @@ the allpass for the unit delay.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Sequence
+from typing import List, Optional, Sequence
 
 import numpy as np
 from scipy import interpolate, signal
@@ -37,6 +37,7 @@ class LevySmOptions:
     dip_db: float = 3.0           # dB above the 1 octave smoothed target
     lambda_: float = 0.75         # frequency warping, about Bark at 48 kHz
     iter: int = 10                # Steiglitz-McBride iterations
+    f_flat: Optional[float] = None  # hold the desired response flat above, Hz
     nfft: int = 4096              # uniform frequency grid size
 
 
@@ -131,13 +132,21 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
     measurement) on the log spaced frequency grid ``f``.
 
     Returns (z, p, k, info) with the zeros, poles and gain of the fitted
-    filter without the fixed rows, overall level free.
+    filter without the fixed rows, overall level free. With ``opt.f_flat``
+    the desired response is held at its ``f_flat`` level above it, so the
+    EQ does not correct the higher frequencies.
     """
     if opt is None:
         opt = LevySmOptions()
     f = np.asarray(f, dtype=float).ravel()
     d_db = np.asarray(d_db, dtype=float).ravel()
     valid = np.isfinite(d_db)
+    if opt.f_flat is not None:
+        # No correction above f_flat: the desired response continues at
+        # its level at f_flat
+        d_db = d_db.copy()
+        hold = valid & (f > opt.f_flat)
+        d_db[hold] = np.interp(np.log(opt.f_flat), np.log(f[valid]), d_db[valid])
     d_s = smooth_noct(f, d_db, opt.noct, valid)
     jm = valid & (f >= 500) & (f <= 5000)
     ref = np.median(d_s[jm])

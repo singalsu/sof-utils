@@ -370,7 +370,10 @@ def design_specs(eq) -> List[Tuple[str, PlotSpec]]:
             Curve("Raw", f, eq.m_db), Curve("Smoothed", f, eq.m_db_s)], x_range=xr)),
         ("target_vs_achieved", PlotSpec("EQ target vs. achieved response, aligned at 1 kHz", [
             aligned_curve("Target", f, eq.err_db_s), aligned_curve("Combined", f, eq.tot_eq_db),
-            aligned_curve("IIR", f, eq.iir_eq_db), aligned_curve("FIR", f, eq.fir_eq_db)],
+            aligned_curve("IIR", f, eq.iir_eq_db), aligned_curve("FIR", f, eq.fir_eq_db)]
+            + ([Curve("Fit target, limited", f, eq.fit_target_db
+                      - level_at(f, eq.fit_target_db), reference=True)]
+               if eq.fit_target_db is not None else []),
             x_range=xr)),
         ("equalized", PlotSpec("Simulated equalized response", [
             Curve("Raw", f, eq.m_eqd), Curve("Smoothed", f, eq.m_eqd_s),
