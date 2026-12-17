@@ -33,7 +33,7 @@ class LevySmOptions:
     f_hi: float = 12000.0
     w_edge: float = 0.3
     noct: float = 1 / 3           # fractional octave smoothing of the target
-    max_boost: float = 12.0       # dB above the 500 Hz - 5 kHz median level
+    max_boost: float = 12.0       # dB over the 500 Hz - 5 kHz median, fixed rows excluded
     dip_db: float = 3.0           # dB above the 1 octave smoothed target
     lambda_: float = 0.75         # frequency warping, about Bark at 48 kHz
     iter: int = 10                # Steiglitz-McBride iterations
@@ -44,7 +44,8 @@ class LevySmOptions:
 @dataclass
 class LevySmInfo:
     """Smoothed and limited target, its upper limit and the fixed rows
-    response, all on the input frequency grid."""
+    response, all on the input frequency grid. The limits apply to the
+    target without the fixed rows, d_s and d_max include them."""
 
     d_s: np.ndarray
     d_max: np.ndarray
@@ -150,7 +151,13 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
         d_db = d_db.copy()
         hold = valid & (f > opt.f_flat)
         d_db[hold] = np.interp(np.log(opt.f_flat), np.log(f[valid]), d_db[valid])
-    d_s = smooth_noct(f, d_db, opt.noct, valid)
+    # The smoothing and the boost limits apply to the correction by the
+    # fitted biquads, without the fixed rows. Otherwise a limited boost
+    # makes the fit boost against the fixed high-pass and cancel it.
+    h_fixed = np.zeros(f.shape)
+    for row in opt.fixed:
+        h_fixed += _row_db(row, f, fs)
+    d_s = smooth_noct(f, d_db - h_fixed, opt.noct, valid)
     jm = valid & (f >= 500) & (f <= 5000)
     ref = np.median(d_s[jm])
     d_max = (ref + opt.max_boost) * np.ones(f.shape)
@@ -159,10 +166,7 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
         d_1 = smooth_noct(f, d_s, 1, valid)
         d_max[valid] = np.minimum(d_max[valid], d_1[valid] + opt.dip_db)
         d_s[valid] = np.minimum(d_s[valid], d_max[valid])
-    h_fixed = np.zeros(f.shape)
-    for row in opt.fixed:
-        h_fixed += _row_db(row, f, fs)
-    d_fit = d_s - h_fixed
+    d_fit = d_s
 
     # Uniform grid in the warped frequency domain, nu in 0..pi
     n = opt.nfft
@@ -198,4 +202,4 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
         b = b / a[0]
         a = a / a[0]
     z, p, k = signal.tf2zpk(b, a)
-    return z, p, float(k), LevySmInfo(d_s, d_max, h_fixed)
+    return z, p, float(k), LevySmInfo(d_s + h_fixed, d_max + h_fixed, h_fixed)

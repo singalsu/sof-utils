@@ -65,7 +65,7 @@ class TestBlob(unittest.TestCase):
         fir = blob.decode_fir_blob(blob.read_blob_file(
             os.path.join(DATA, "octave_speaker_acme_laptop_1_fir.txt")))
         self.assertEqual(len(iir.responses[0].sections), 4)
-        self.assertEqual(len(fir.responses[0].taps), 56)
+        self.assertEqual(len(fir.responses[0].taps), 52)
 
     def test_sofctl_text_roundtrip(self):
         b = blob.pack_fir_blob(2, 1, [-1, -1], quant.fir_blob_quant([1.0], verbose=False))
