@@ -28,6 +28,7 @@ from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DesignResult, FirOptions, clip_summary, design_blobs,  # noqa: E402
                        load_measurement, write_outputs)
 from .levy_sm import LevySmOptions  # noqa: E402
+from .parametric import peq_name  # noqa: E402
 from .plot import PlotSpec, design_specs, draw_plot, measurement_spec, save_png  # noqa: E402
 from .target import Target, TargetError  # noqa: E402
 from .ucm_conf import UCM_BLOB_ROOT, blob_base_name, install_hint  # noqa: E402
@@ -311,6 +312,12 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "IIR fit to (Hz)", self.fmax_spin)
         self.boost_spin = _spin(0, 24, 1, d.max_boost)
         r = self._grid_row(grid, r, "Max boost (dB)", self.boost_spin)
+        self.headroom_spin = _spin(0, 12, 0.5, 0, digits=1)
+        self.headroom_spin.set_tooltip_text("EQ output peak of the IEC 60268-1 programme signal "
+                                            "under full scale. The signal is limited to a crest "
+                                            "factor of 2, a worst case, so 0 dB rarely clips "
+                                            "real content.")
+        r = self._grid_row(grid, r, "Headroom (dB)", self.headroom_spin)
         self.firlen_spin = _spin(15, 255, 2, f.length)
         r = self._grid_row(grid, r, "FIR length", self.firlen_spin)
         self.firmin_spin = _spin(100, 2000, 10, f.fmin)
@@ -807,7 +814,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         length = self.firlen_spin.get_value_as_int()
         fir = FirOptions(length=length + (1 - length % 2), fmin=self.firmin_spin.get_value(),
                          fmax=self.firmax_spin.get_value())
-        return opt, fir
+        return opt, fir, self.headroom_spin.get_value()
 
     def on_design(self) -> None:
         """Design the EQ from the checked measurements."""
@@ -815,11 +822,11 @@ class SofEqWindow(Gtk.ApplicationWindow):
         if not files:
             return
         opts_used = self._design_options()
-        opt, fir = self._design_options()
+        opt, fir, headroom = opts_used
 
         def work():
             meas = load_measurement(files, verbose=False)
-            return design_blobs(meas, opt, fir, verbose=False)
+            return design_blobs(meas, opt, fir, verbose=False, headroom_db=headroom)
 
         def done(res: DesignResult) -> None:
             if self.checked_measurements() != files:
@@ -843,7 +850,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         eq = res.eq
         lines = ["Measurements:"] + [f"  {os.path.basename(f)}" for f in files]
         lines.append("")
-        lines.append("IIR: HP2 80 Hz + fitted biquads, poles:")
+        fixed = " + ".join(f"{peq_name(row[0])} {row[1]:g} Hz" for row in eq.peq)
+        lines.append(f"IIR: {fixed} + fitted biquads, poles:" if fixed
+                     else "IIR: fitted biquads, poles:")
         p = eq.iir_extra_zpk[1]
         for pp in p[np.imag(p) >= 0]:
             lines.append(f"  f = {abs(np.angle(pp)) * eq.fs / (2 * np.pi):7.1f} Hz  "
@@ -861,7 +870,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         lines.append("Programme noise (seed 2) peaks:")
         for pt, pk in zip(c.points, c.peak_db):
             lines.append(f"  {pt.replace(' output', ''):<16s} {pk:+5.1f} dBFS")
-        lines.append(f"  output RMS {c.out_rms_db:.1f} dBFS")
+        lines.append(f"  input RMS {c.in_rms_db:.1f} dBFS, output RMS {c.out_rms_db:.1f} dBFS, "
+                     f"change {c.out_rms_db - c.in_rms_db:+.1f} dB")
+        lines.append(f"  headroom target {eq.norm_program_noise_margin_db:.1f} dB")
         lines.append(clip_summary(c).splitlines()[-1])
         return "\n".join(lines)
 

@@ -190,6 +190,17 @@ class TestCorrectionLimit(unittest.TestCase):
         self.assertLess(hp, default.tot_eq_db[k100] - default.tot_eq_db[k1k] - 3.0)
 
 
+class TestHeadroom(unittest.TestCase):
+    def test_headroom_sets_output_level(self):
+        meas = generate.load_measurement(MEAS, verbose=False)
+        levels = []
+        for h in (0.0, 3.0):
+            eq = generate.design_eq(meas, generate.LevySmOptions(), verbose=False, headroom_db=h)
+            self.assertEqual(eq.norm_program_noise_margin_db, h)
+            levels.append(eq.tot_eq_db[np.argmin(np.abs(eq.f - 1000))])
+        self.assertAlmostEqual(levels[0] - levels[1], 3.0, delta=0.01)
+
+
 class TestProductConf(unittest.TestCase):
     def _section(self, ep, name):
         e = ep.capitalize()

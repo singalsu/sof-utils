@@ -145,8 +145,10 @@ def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
 
 
 def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
-              verbose: bool = True, fir_opt: Optional[FirOptions] = None) -> EqDesign:
-    """Fit the IIR and design the FIR for the measurement."""
+              verbose: bool = True, fir_opt: Optional[FirOptions] = None,
+              headroom_db: float = 1.0) -> EqDesign:
+    """Fit the IIR and design the FIR for the measurement. The EQ output
+    peak of the programme signal is set ``headroom_db`` under full scale."""
     if opt is None:
         opt = LevySmOptions()
     # The FIR does not correct outside the IIR correction range either
@@ -170,6 +172,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
                   f"r={abs(pp):.4f}")
     eq = base_design(meas, fir_opt, opt.highpass)
     eq.enable_fir = not fir_off
+    eq.norm_program_noise_margin_db = headroom_db
     eq.peq = opt.fixed_rows()
     eq.iir_extra_zpk = (z, p, k)
     eq.err_max_db = info.d_max
@@ -194,10 +197,11 @@ def make_blobs(eq: EqDesign, verbose: bool = True):
 
 
 def design_blobs(meas: Measurement, opt: Optional[LevySmOptions] = None,
-                 fir_opt: Optional[FirOptions] = None, verbose: bool = True) -> DesignResult:
+                 fir_opt: Optional[FirOptions] = None, verbose: bool = True,
+                 headroom_db: float = 1.0) -> DesignResult:
     """Design the EQ, pack the blobs and check them for clipping with an
     independent random seed of the programme signal."""
-    eq = design_eq(meas, opt, verbose, fir_opt)
+    eq = design_eq(meas, opt, verbose, fir_opt, headroom_db)
     iir, fir = make_blobs(eq, verbose)
     x2 = program_noise(eq.fs, eq.norm_program_noise_s, eq.norm_program_noise_crest, 2)
     clip = clip_test(eqblob.decode_iir_blob(iir), eqblob.decode_fir_blob(fir), x2,
@@ -254,7 +258,7 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
              meas_files: Union[str, Sequence[str]], out_root: str = "ucm2_blobs_sof",
              ctl_dir: Optional[str] = None, opt: Optional[LevySmOptions] = None,
              blob_root: str = UCM_BLOB_ROOT, verbose: bool = True,
-             fir_opt: Optional[FirOptions] = None) -> GenerateResult:
+             fir_opt: Optional[FirOptions] = None, headroom_db: float = 1.0) -> GenerateResult:
     """Design the endpoint EQ and write the UCM2 blobs and configuration.
 
     The binary blobs and the product configuration are written to the
@@ -270,7 +274,7 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
     validate_dmi_field("product_name", product_name)
     validate_endpoint(endpoint)
     meas = load_measurement(meas_files, verbose)
-    res = design_blobs(meas, opt, fir_opt, verbose)
+    res = design_blobs(meas, opt, fir_opt, verbose, headroom_db)
     files = write_outputs(res, sys_vendor, product_name, endpoint, out_root, ctl_dir, blob_root)
     if verbose:
         for fn in files:

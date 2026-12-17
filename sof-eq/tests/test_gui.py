@@ -64,8 +64,11 @@ class TestGui(unittest.TestCase):
         self.assertIsNotNone(self.win.plots["equalized"].spec)
         self.assertTrue(self.win.export_btn.get_sensitive())
         buf = self.win.summary_view.get_buffer()
-        self.assertIn("Programme noise",
-                      buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        self.assertIn("Programme noise", text)
+        self.assertIn("IIR: HP2 80 Hz + fitted biquads", text)
+        self.assertIn("input RMS -6.0 dBFS", text)
+        self.assertIn("headroom target 0.0 dB", text)
         with tempfile.TemporaryDirectory() as d:
             self.win._export_to(d, "ACME", "LAPTOP-1", "speaker",
                                 "speaker_acme_laptop_1")
@@ -84,15 +87,18 @@ class TestGui(unittest.TestCase):
         self.assertFalse(self.win.export_btn.get_sensitive())
 
     def test_design_options(self):
-        opt, fir = self.win._design_options()
+        opt, fir, headroom = self.win._design_options()
+        self.assertEqual(headroom, 0)
         self.assertEqual(opt.highpass, 80)
         self.assertIsNone(opt.f_correct_lo)
         self.assertIsNone(opt.f_correct_hi)
         self.win.hp_spin.set_value(120)
         self.win.corr_lo_spin.set_value(300)
         self.win.corr_hi_spin.set_value(6000)
-        opt, fir = self.win._design_options()
+        self.win.headroom_spin.set_value(1.5)
+        opt, fir, headroom = self.win._design_options()
         self.assertEqual((opt.highpass, opt.f_correct_lo, opt.f_correct_hi), (120, 300, 6000))
+        self.assertEqual(headroom, 1.5)
 
     def test_mic_selection_probes_channels(self):
         from sof_eq import devices

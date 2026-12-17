@@ -52,7 +52,12 @@ same as with the Octave tools.
   the target with a lower weight from 100 Hz up to 12 kHz.
 - **Level setting**: the IIR and FIR levels and the biquad scaling use the
   IEC 60268-1 simulated programme signal at 0 dBFS peak, the EQ output
-  stays 1 dB under full scale. The EQ mostly attenuates; a DRC after it is
+  stays 1 dB under full scale by default (`--headroom DB`; GUI: Headroom,
+  where the default is 0 dB). The programme signal is limited to a crest factor of
+  2, so filtering, even only the high-pass, raises its peaks and most of
+  the level reduction comes from that: with an 80 Hz high-pass alone the
+  output RMS is about 13 dBFS instead of 7 dBFS under full scale. Real
+  content seldom has such a low crest factor. The EQ mostly attenuates; a DRC after it is
   expected to restore the level. The quantized blobs are checked with an
   independent programme signal.
 - **Outputs**: UCM2 `cset-tlv` binary blobs, `sof-ctl` text blobs for
