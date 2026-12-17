@@ -14,10 +14,11 @@ requires-python = ">=3.10"
 authors = [
     { name = "Seppo Ingalsuo", email = "seppo.ingalsuo@linux.intel.com" },
 ]
-keywords = ["sof", "sound-open-firmware", "alsa", "ucm2", "equalizer", "eq", "mls"]
+keywords = ["sof", "sound-open-firmware", "alsa", "ucm2", "equalizer", "eq", "mls", "gtk4"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
+    "Environment :: X11 Applications :: GTK",
     "Intended Audience :: Developers",
     "License :: OSI Approved :: BSD License",
     "Operating System :: POSIX :: Linux",
@@ -33,6 +34,7 @@ dependencies = [
     "numpy>=1.21",
     "scipy>=1.8",
     "pycairo>=1.20.0",
+    "PyGObject>=3.42.0",
 ]
 
 [project.urls]

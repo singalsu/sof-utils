@@ -108,6 +108,7 @@ jobs:
           import sof_eq.generate
           import sof_eq.measure
           import sof_eq.plot
+          import sof_eq.gui
           import backend
           import widgets_cairo
           print("All packaged Python modules imported cleanly")

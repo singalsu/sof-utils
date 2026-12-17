@@ -391,5 +391,70 @@ class TestPrep(unittest.TestCase):
                          "Prep: card=hw:0")
 
 
+    def test_live_eq_controls(self):
+        ctls = prep.list_controls(FakeTarget(), 0)
+        self.assertEqual([n for _i, n in prep.playback_controls(ctls)],
+                         ["Post Mixer Analog Playback FIR Eq bytes",
+                          "Post Mixer Analog Playback IIR Eq bytes"])
+        self.assertEqual(prep.eq_bytes_kind("DMIC0 Capture IIR Eq"), "iir")
+        self.assertEqual(prep.eq_bytes_kind("Post Mixer Analog Playback FIR Eq bytes"), "fir")
+        self.assertIsNone(prep.eq_bytes_kind("Dmic0 Capture DRC bytes"))
+        sdw = [(1, "Post Mixer Speaker Playback IIR Eq bytes"),
+               (2, "Post Mixer Headphone Playback IIR Eq bytes"),
+               (3, "Post Mixer Speaker Playback FIR Eq"),
+               (4, "Post Mixer Headphone Playback FIR Eq")]
+        self.assertEqual([i for i, _n in prep.playback_controls(sdw)], [1, 3])
+        self.assertEqual([i for i, _n in prep.playback_controls(sdw, "headphone")], [2, 4])
+        hp_only = [(2, "Post Mixer Headphone Playback IIR Eq bytes")]
+        self.assertEqual(prep.playback_controls(hp_only), [])
+        # A speaker IIR with a shared FIR: each kind is chosen separately
+        mixed = [(1, "Post Mixer Speaker Playback IIR Eq bytes"),
+                 (2, "Post Mixer Headphone Playback IIR Eq bytes"),
+                 (3, "Post Mixer Analog Playback FIR Eq bytes")]
+        self.assertEqual([i for i, _n in prep.playback_controls(mixed)], [1, 3])
+
+    def test_set_playback_eq(self):
+        t = FakeTarget()
+        n = prep.set_playback_eq(t, 0, b"\0" * 64, b"\0" * 64, log=lambda s: None)
+        self.assertEqual(n, 2)
+        self.assertEqual(t.files, {})
+        t = FakeTarget(fail=[r"^sof-ctl .*Playback FIR Eq bytes -s"])
+        with self.assertRaises(prep.TargetError) as cm:
+            prep.set_playback_eq(t, 0, b"\0" * 64, b"\0" * 64, log=lambda s: None)
+        self.assertIn("Cannot write Post Mixer Analog Playback FIR Eq bytes", str(cm.exception))
+        self.assertIn("already written: Post Mixer Analog Playback IIR Eq bytes", str(cm.exception))
+        self.assertEqual(t.files, {})
+
+    def test_partial_eq_is_not_applied(self):
+        # A speaker IIR without any FIR: nothing is written
+        ctls = ("numid=37,iface=MIXER,name='Post Mixer Speaker Playback IIR Eq bytes'\n"
+                "numid=40,iface=MIXER,name='Post Mixer Speaker Playback DRC switch'\n")
+        t = FakeTarget(controls=ctls)
+        with self.assertRaisesRegex(prep.TargetError, "FIR"):
+            prep.set_playback_eq(t, 0, b"\0" * 64, b"\0" * 64, log=lambda s: None)
+        self.assertFalse(any("-s" in c.split() for c in t.cmds))
+
+    def test_drc_kinds_are_chosen_separately(self):
+        ctls = [(1, "Post Mixer Analog Playback DRC switch"),
+                (2, "Post Mixer Speaker Playback MULTIBAND_DRC switch"),
+                (3, "Post Mixer Headphone Playback MULTIBAND_DRC switch")]
+        self.assertEqual([i for i, _n in prep.playback_controls(ctls, match=prep._is_drc_switch)],
+                         [1, 2])
+
+    def test_playback_drc(self):
+        t = FakeTarget()
+        self.assertTrue(prep.get_playback_drc(t, 0))
+        self.assertEqual(prep.set_playback_drc(t, 0, False, log=lambda s: None), 1)
+        self.assertTrue(any("Playback DRC switch off" in c for c in t.cmds))
+        self.assertFalse(any("Capture DRC switch" in c for c in t.cmds))
+        t = FakeTarget(fail=[r"^amixer .*Playback DRC switch"])
+        with self.assertRaises(prep.TargetError):
+            prep.set_playback_drc(t, 0, True, log=lambda s: None)
+        # A failed read is an unknown state, not a missing switch
+        t = FakeTarget(fail=[r"^amixer .* cget .*Playback DRC switch"])
+        with self.assertRaises(prep.TargetError):
+            prep.get_playback_drc(t, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

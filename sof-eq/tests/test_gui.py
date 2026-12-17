@@ -1,0 +1,240 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""Tests of the sof-eq GTK4 user interface, skipped without a display."""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+MEAS = os.path.join(DATA, "mls_synthetic_speaker.txt")
+
+try:
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, Gio, GLib, Gtk
+except (ImportError, ValueError):
+    Gtk = None
+
+
+@unittest.skipIf(Gtk is None, "GTK4 PyGObject is not available")
+class TestGui(unittest.TestCase):
+    def setUp(self):
+        Gtk.init_check()
+        if Gdk.Display.get_default() is None:
+            self.skipTest("No GDK display available for GTK4 widget instantiation")
+        from sof_eq import gui
+        cls = type(self)
+        if getattr(cls, "app", None) is None:
+            # One registered application for the tests, windows must be
+            # added after the application startup
+            cls.app = Gtk.Application(flags=Gio.ApplicationFlags.NON_UNIQUE)
+            cls.app.register(None)
+        self.win = gui.SofEqWindow(cls.app, None, "sof_eq_data", [MEAS])
+
+    def tearDown(self):
+        if hasattr(self, "win"):
+            self.win.destroy()
+
+    def _wait(self, cond, timeout=60.0):
+        ctx = GLib.MainContext.default()
+        t0 = time.monotonic()
+        while not cond() and time.monotonic() - t0 < timeout:
+            ctx.iteration(False)
+            time.sleep(0.01)
+        return cond()
+
+    def test_measurement_loaded_and_plotted(self):
+        self.assertEqual(self.win.checked_measurements(), [MEAS])
+        self.assertIsNotNone(self.win.plots["measurement"].spec)
+        self.assertTrue(self.win.design_btn.get_sensitive())
+        self.assertFalse(self.win.export_btn.get_sensitive())
+        self.assertFalse(self.win.measure_btn.get_sensitive())
+
+    def test_design_and_export(self):
+        self.win.on_design()
+        self.assertTrue(self._wait(lambda: not self.win.busy and self.win.design is not None))
+        self.assertIsNotNone(self.win.plots["equalized"].spec)
+        self.assertTrue(self.win.export_btn.get_sensitive())
+        buf = self.win.summary_view.get_buffer()
+        self.assertIn("Programme noise",
+                      buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+        with tempfile.TemporaryDirectory() as d:
+            self.win._export_to(d, "ACME", "LAPTOP-1", "speaker",
+                                "speaker_acme_laptop_1")
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+            conf = os.path.join(d, "product_configs", "ACME", "LAPTOP-1.conf")
+            self.assertTrue(os.path.isfile(conf))
+            self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
+        # A changed design option is not exported with the old design
+        self.win.nbq_spin.set_value(self.win.nbq_spin.get_value() + 1)
+        self.assertFalse(self.win._design_is_current())
+        self.win.nbq_spin.set_value(self.win.nbq_spin.get_value() - 1)
+        self.assertTrue(self.win._design_is_current())
+        # Unchecking a measurement drops the design, it no longer matches
+        self.win.meas_rows[0][0].set_active(False)
+        self.assertIsNone(self.win.design)
+        self.assertFalse(self.win.export_btn.get_sensitive())
+
+    def test_clear(self):
+        self.win.clear_measurements()
+        self.assertEqual(self.win.checked_measurements(), [])
+        self.assertIsNone(self.win.plots["measurement"].spec)
+        self.assertFalse(self.win.design_btn.get_sensitive())
+        self.assertIsNone(self.win.meas_list.get_first_child())
+
+
+    def test_drc_failure_restores_check(self):
+        from sof_eq import devices, prep
+        pcms = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog")]
+        self.win.detection = devices.Detection(pcms, [], pcms[0], None, "hw:0,0", None, "", "")
+        self.win.speaker_dd.set_model(Gtk.StringList.new(["hw:0,0"]))
+        self.win._set_drc_check(True)
+        fail = prep.TargetError("amixer failed")
+        # The state cannot be read either: show the state before the click
+        with mock.patch.object(prep, "set_playback_drc", side_effect=fail), \
+                mock.patch.object(prep, "get_playback_drc", side_effect=fail):
+            self.win.drc_check.set_active(False)
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+        self.assertTrue(self.win.drc_check.get_active())
+        # Switching on failed after one switch was set: show the read state
+        self.win._set_drc_check(False)
+        with mock.patch.object(prep, "set_playback_drc", side_effect=fail), \
+                mock.patch.object(prep, "get_playback_drc", return_value=True):
+            self.win.drc_check.set_active(True)
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+        self.assertTrue(self.win.drc_check.get_active())
+        with mock.patch.object(prep, "set_playback_drc", side_effect=fail), \
+                mock.patch.object(prep, "get_playback_drc", return_value=False):
+            self.win.drc_check.set_active(False)
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+        self.assertFalse(self.win.drc_check.get_active())
+        # No DRC switch on the card: the check does not stay on
+        self.win._set_drc_check(False)
+        with mock.patch.object(prep, "set_playback_drc", return_value=0):
+            self.win.drc_check.set_active(True)
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+        self.assertFalse(self.win.drc_check.get_active())
+
+    def test_drc_check_follows_prep_when_measurement_fails(self):
+        from sof_eq import devices, measure, prep
+        play = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog")]
+        cap = [devices.Pcm(2, 0, "UMM6", "UMM-6", "USB Audio")]
+        self.win.detection = devices.Detection(play, cap, play[0], cap[0], "hw:0,0", "hw:2,0",
+                                               "", "")
+        self.win.speaker_dd.set_model(Gtk.StringList.new(["hw:0,0"]))
+        self.win.mic_dd.set_model(Gtk.StringList.new(["hw:2,0"]))
+        self.win.prep_check.set_active(True)
+        for prep_fail in (False, True):
+            self.win._set_drc_check(True)
+            prep_mock = mock.Mock(side_effect=prep.PrepError("blob write failed")
+                                  if prep_fail else None)
+            with mock.patch.object(prep, "prep_passthrough", prep_mock), \
+                    mock.patch.object(prep, "get_playback_drc", return_value=False), \
+                    mock.patch.object(measure, "measure",
+                                      side_effect=measure.MeasureError("no signal")):
+                self.win.on_measure()
+                self.assertTrue(self._wait(lambda: not self.win.busy))
+                self._wait(lambda: not self.win.drc_check.get_active(), timeout=1.0)
+            self.assertFalse(self.win.drc_check.get_active())
+
+    def test_speaker_picked_by_hand_enables_buttons(self):
+        from sof_eq import devices
+        # Only HDMI PCMs: the detection picks no speaker
+        pcms = [devices.Pcm(0, 3, "sofhdadsp", "sof-hda-dsp", "HDMI1"),
+                devices.Pcm(0, 4, "sofhdadsp", "sof-hda-dsp", "HDMI2")]
+        self.assertFalse(self.win.measure_btn.get_sensitive())
+        self.win.detection = devices.Detection(pcms, [], None, None, None, None, "", "")
+        self.win.speaker_dd.set_model(Gtk.StringList.new(["", ""]))
+        self.win.speaker_dd.set_selected(1)
+        self.assertTrue(self.win.measure_btn.get_sensitive())
+        self.assertTrue(self.win.pass_btn.get_sensitive())
+
+    def test_no_speaker_picked_needs_a_selection(self):
+        from sof_eq import devices
+        hdmi = [devices.Pcm(0, 3, "sofhdadsp", "sof-hda-dsp", "HDMI1")]
+        det = devices.Detection(hdmi, [], None, None, None, None, "", "")
+        self.win.detection = det
+        self.win._set_pcm_model(self.win.speaker_dd, det.playback, None,
+                                "(select the speaker)", "(no playback PCMs)")
+        # The prompt is selected, not the HDMI PCM
+        self.assertIsNone(self.win._selected_hw(self.win.speaker_dd, det.playback))
+        self.assertFalse(self.win.measure_btn.get_sensitive())
+        self.win.speaker_dd.set_selected(1)
+        self.assertEqual(self.win._selected_hw(self.win.speaker_dd, det.playback), "hw:0,3")
+        self.assertTrue(self.win.measure_btn.get_sensitive())
+
+    def test_target_change_clears_dmi_names(self):
+        from sof_eq import devices
+        self.win.detection = devices.Detection([], [], None, None, None, None, "ACME", "L1")
+        self.win.vendor_entry.set_text("ACME")
+        self.win.product_entry.set_text("L1")
+        self.win.ssh_entry.set_text("root@other")
+        self.win._on_target_changed()
+        self.assertEqual(self.win.vendor_entry.get_text(), "")
+        self.assertEqual(self.win.product_entry.get_text(), "")
+
+    def test_bad_measurement_file_is_skipped(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write("2000, 1.0\n4000, 2.0\n")    # no bin at or below 1 kHz
+        try:
+            self.win.add_measurement(fh.name, checked=True)
+            self.assertIsNotNone(self.win.plots["measurement"].spec)
+            self.assertTrue(self.win.design_btn.get_sensitive())
+            # Unchecked, so that the design does not use it either
+            self.assertEqual(self.win.checked_measurements(), [MEAS])
+        finally:
+            os.unlink(fh.name)
+
+    def test_detect_without_drc_state(self):
+        from sof_eq import devices, prep
+        pcms = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog")]
+        det = devices.Detection(pcms, [], pcms[0], None, "hw:0,0", None, "ACME", "LAPTOP-1")
+        with mock.patch.object(devices, "detect", return_value=det), \
+                mock.patch.object(prep, "get_playback_drc",
+                                  side_effect=prep.TargetError("amixer failed")):
+            self.win.on_detect()
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+        self.assertIs(self.win.detection, det)
+
+    def test_target_change_forgets_devices(self):
+        from sof_eq import devices
+        pcms = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog")]
+        self.win.detection = devices.Detection(pcms, [], pcms[0], None, "hw:0,0", None, "", "")
+        self.win._update_buttons()
+        self.assertTrue(self.win.pass_btn.get_sensitive())
+        self.win.ssh_entry.set_text("root@dut")
+        self.assertIsNone(self.win.detection)
+        self.assertFalse(self.win.measure_btn.get_sensitive())
+        self.assertFalse(self.win.pass_btn.get_sensitive())
+
+    def test_load_css_without_load_from_string(self):
+        from sof_eq import gui
+
+        class OldProvider:
+            def load_from_data(self, data):
+                self.data = data
+        p = OldProvider()
+        gui.load_css(p, gui.APP_CSS)
+        self.assertEqual(p.data, gui.APP_CSS.encode())
+        gui.load_css(Gtk.CssProvider(), gui.APP_CSS)
+
+    def test_old_gtk_is_refused(self):
+        from sof_eq import gui
+        with mock.patch.object(gui.Gtk, "get_minor_version", return_value=8), \
+                mock.patch.object(gui, "SofEqApp") as app, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(gui.run_gui(), 1)
+        app.assert_not_called()
+        self.assertIn("GTK 4.10", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

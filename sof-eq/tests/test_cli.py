@@ -75,6 +75,12 @@ class TestCli(unittest.TestCase):
             self.assertEqual(main(["measure", "--dry-run", "--dir", d]), 1)
         self.assertIn("aplay: not found", err.getvalue())
 
+    def test_gui_without_pygobject(self):
+        with mock.patch.dict(sys.modules, {"sof_eq.gui": None}), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main(["gui"]), 1)
+        self.assertIn("needs PyGObject", err.getvalue())
+
     def test_help(self):
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(main([]), 0)

@@ -25,6 +25,8 @@ Requires:       python3
 Requires:       python3-numpy
 Requires:       python3-scipy
 Requires:       python3-cairo
+Requires:       python3-gobject
+Requires:       gtk4
 Requires:       alsa-utils
 
 %description
@@ -67,6 +69,7 @@ rm -rf %{buildroot}
 %{_datadir}/sof-utils/
 %{_datadir}/applications/org.thesofproject.SofBuilder.desktop
 %{_datadir}/applications/org.thesofproject.SofUcm.desktop
+%{_datadir}/applications/org.thesofproject.SofEq.desktop
 %{_datadir}/applications/org.thesofproject.SofTop.desktop
 %{_datadir}/doc/sof-utils/
 %if 0%{?with_testbench}
