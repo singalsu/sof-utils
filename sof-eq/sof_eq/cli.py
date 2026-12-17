@@ -23,8 +23,8 @@ def _add_measure_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--rec-fmt", metavar="FMT", help="capture format (default: probe)")
     p.add_argument("--cal", metavar="FILE", help="microphone calibration file")
     p.add_argument("--prep", action="store_true",
-                   help="set the SOF EQs of the speaker card to pass-through and the DRC, MBDRC "
-                        "and TDFB switches off before measuring (not restored)")
+                   help="set the SOF EQs of the speaker and microphone cards to pass-through and "
+                        "the DRC, MBDRC and TDFB switches off before measuring (not restored)")
     p.add_argument("--dir", default="sof_eq_data", help="data directory (default: sof_eq_data)")
     p.add_argument("--id", dest="meas_id", help="measurement id (default: DMI vendor, product "
                    "and microphone)")
@@ -124,12 +124,10 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
     if getattr(args, "dry_run", False):
         return ""
     if args.prep:
-        card = devices.card_of(spk_hw)
-        if card is None:
-            print(f"Cannot get the card number of {spk_hw}", file=sys.stderr)
-            return None
         try:
-            prep.prep_passthrough(target, card)
+            if not prep.prep_devices(target, [spk_hw, mic_hw]):
+                print(f"Cannot get the card numbers of {spk_hw} and {mic_hw}", file=sys.stderr)
+                return None
         except prep.PrepError as e:
             print(f"{e}, the measurement would include the DSP processing", file=sys.stderr)
             return None

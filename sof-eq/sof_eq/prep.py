@@ -241,3 +241,27 @@ def get_playback_drc(target: Target, card: int, endpoint: str = "speaker") -> Op
         if m:
             state = bool(state) or m.group(1) == "on"
     return state
+
+
+def prep_devices(target: Target, pcms: List[str],
+                 log: Callable[[str], None] = print) -> List[int]:
+    """Prep the cards of the speaker and microphone PCMs, e.g. hw:0,0 and
+    hw:0,6, each card once. With a laptop DMIC as the microphone this sets
+    the capture IIR to pass-through and switches off the capture DRC and
+    the TDFB beamformer, then the firmware passes the microphones through.
+    Returns the prepped card numbers. Raises PrepError if a card could not
+    be prepped or a PCM, e.g. "default", has no card number: its card
+    would keep the DSP processing in the measurement. A None PCM is
+    skipped."""
+    cards: List[int] = []
+    for hw in pcms:
+        if hw is None:
+            continue
+        m = re.match(r"^(?:plug)?hw:(\d+)", hw)
+        if not m:
+            raise PrepError(f"Cannot prep {hw}, give the PCM as hw:C,D")
+        if int(m.group(1)) not in cards:
+            cards.append(int(m.group(1)))
+    for card in cards:
+        prep_passthrough(target, card, log=log)
+    return cards
