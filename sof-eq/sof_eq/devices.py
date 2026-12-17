@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from .target import Target
+from .target import Target, TargetError
 
 _LIST_RE = re.compile(r"^card (\d+): (\S+) \[([^\]]+)\], device (\d+): (.*)$")
 MEASUREMENT_MICS = ("umm-6", "umm6", "umik", "minidsp", "emm-6", "emm6", "ecm8000")
@@ -180,3 +180,49 @@ def mic_tag(pcm: Optional[Pcm], hw: str) -> str:
         if pcm.desc:
             return sanitize_id(pcm.desc)
     return sanitize_id(hw)
+
+
+@dataclass
+class Detection:
+    """Detected PCMs, picked devices and DMI names of a target."""
+
+    playback: List[Pcm]
+    capture: List[Pcm]
+    speaker: Optional[Pcm]
+    mic: Optional[Pcm]
+    speaker_hw: Optional[str]
+    mic_hw: Optional[str]
+    vendor: str
+    product: str
+    rec_format: Optional[str] = None
+    mic_channels: Optional[int] = None
+
+
+def list_pcms(target: Target, prog: str) -> List[Pcm]:
+    """PCMs listed by ``prog -l`` (aplay or arecord). A failed command,
+    e.g. an unreachable SSH target, raises TargetError, only "no
+    soundcards found" is an empty list."""
+    # The C locale, the device lists are translated, e.g. "Karte" in German
+    cmd = ["env", "LC_ALL=C", prog, "-l"]
+    p = target.run(cmd, check=False)
+    out = (p.stdout + p.stderr).decode(errors="replace")
+    if p.returncode != 0 and "no soundcards found" not in out:
+        raise TargetError(f"Cannot list the PCMs ({p.returncode}): {' '.join(cmd)}\n"
+                          f"{out.strip()}")
+    return parse_pcm_list(out)
+
+
+def detect(target: Target, speaker: Optional[str] = None, mic: Optional[str] = None,
+           probe: bool = True) -> Detection:
+    """List the PCMs, pick the speaker and the microphone unless given as
+    hw:C,D strings, read the DMI names and probe the capture format."""
+    play = list_pcms(target, "aplay")
+    rec = list_pcms(target, "arecord")
+    spk = find_pcm(play, speaker) if speaker else pick_speaker(play)
+    mpcm = find_pcm(rec, mic) if mic else pick_mic(rec)
+    vendor, product = dmi(target)
+    d = Detection(play, rec, spk, mpcm, speaker or (spk.hw if spk else None),
+                  mic or (mpcm.hw if mpcm else None), vendor, product)
+    if probe and d.mic_hw:
+        d.rec_format, d.mic_channels = probe_capture(target, d.mic_hw)
+    return d
