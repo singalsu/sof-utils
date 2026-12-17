@@ -44,6 +44,26 @@ class Measurement:
 
 
 @dataclass
+class FirOptions:
+    """FIR options of the design, defaults as in sof_ucm2_eq_generate.m."""
+
+    length: int = 63
+    fmin: float = 400.0
+    fmax: float = 7000.0
+    beta: float = 10.0
+
+
+@dataclass
+class DesignResult:
+    """EQ design with the packed blobs and the clipping check."""
+
+    eq: EqDesign
+    iir_blob: bytes
+    fir_blob: bytes
+    clip: ClipResult
+
+
+@dataclass
 class GenerateResult:
     """EQ design, blobs and the written files."""
 
@@ -93,8 +113,10 @@ def load_measurement(files: Union[str, Sequence[str]], verbose: bool = True) -> 
     return Measurement(f_ref, np.mean(stack, axis=0), len(stack))
 
 
-def base_design(meas: Measurement) -> EqDesign:
+def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None) -> EqDesign:
     """Equalizer setup of sof_ucm2_eq_generate.m for a measurement."""
+    if fir_opt is None:
+        fir_opt = FirOptions()
     eq = EqDesign()
     eq.fs = 48e3
     eq.logsmooth_plot = 1.0
@@ -110,22 +132,22 @@ def base_design(meas: Measurement) -> EqDesign:
     eq.raw_f = np.asarray(meas.f, dtype=float)
     eq.raw_m_db = np.asarray(meas.m_db, dtype=float)
     # FIR for the mid band residual correction after the IIR
-    eq.fir_length = 63
-    eq.fir_beta = 10
+    eq.fir_length = fir_opt.length
+    eq.fir_beta = fir_opt.beta
     eq.fir_minph = 2
     eq.fir_autoband = False
-    eq.fmin_fir = 400
-    eq.fmax_fir = 7000
+    eq.fmin_fir = fir_opt.fmin
+    eq.fmax_fir = fir_opt.fmax
     return eq
 
 
 def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
-              verbose: bool = True) -> EqDesign:
+              verbose: bool = True, fir_opt: Optional[FirOptions] = None) -> EqDesign:
     """Fit the IIR and design the FIR for the measurement."""
     if opt is None:
         opt = LevySmOptions()
     x_psn = program_noise(48e3, 60.0, 2.0, 1)
-    eq0 = base_design(meas)
+    eq0 = base_design(meas, fir_opt)
     eq0.peq = [list(r) for r in opt.fixed]
     eq0.enable_fir = False
     compute(eq0, verbose=False, x_psn=x_psn)
@@ -134,7 +156,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
         for i, pp in enumerate(p[p.imag >= 0]):
             print(f"  IIR pole {i + 1}: f={abs(np.angle(pp)) * eq0.fs / (2 * np.pi):7.1f} Hz  "
                   f"r={abs(pp):.4f}")
-    eq = base_design(meas)
+    eq = base_design(meas, fir_opt)
     eq.peq = [list(r) for r in opt.fixed]
     eq.iir_extra_zpk = (z, p, k)
     eq.err_max_db = info.d_max
@@ -155,10 +177,68 @@ def make_blobs(eq: EqDesign, verbose: bool = True):
             eqblob.pack_fir_blob(CHANNELS, 1, ASSIGN_RESPONSE, fir))
 
 
+def design_blobs(meas: Measurement, opt: Optional[LevySmOptions] = None,
+                 fir_opt: Optional[FirOptions] = None, verbose: bool = True) -> DesignResult:
+    """Design the EQ, pack the blobs and check them for clipping with an
+    independent random seed of the programme signal."""
+    eq = design_eq(meas, opt, verbose, fir_opt)
+    iir, fir = make_blobs(eq, verbose)
+    x2 = program_noise(eq.fs, eq.norm_program_noise_s, eq.norm_program_noise_crest, 2)
+    clip = clip_test(eqblob.decode_iir_blob(iir), eqblob.decode_fir_blob(fir), x2,
+                     "IEC 60268-1 programme noise, 0 dBFS peak, seed 2")
+    return DesignResult(eq, iir, fir, clip)
+
+
+def output_files(sys_vendor: str, product_name: str, endpoint: str, out_root: str,
+                 ctl_dir: Optional[str] = None) -> List[str]:
+    """Return the IIR and FIR .bin, the IIR and FIR sof-ctl .txt and the
+    product configuration paths."""
+    base = blob_base_name(sys_vendor, product_name, endpoint)
+    if ctl_dir is None:
+        ctl_dir = os.path.join(out_root, "sof-ctl")
+    return [os.path.join(out_root, "ipc4", "eq_iir", f"{base}_iir.bin"),
+            os.path.join(out_root, "ipc4", "eq_fir", f"{base}_fir.bin"),
+            os.path.join(ctl_dir, "eq_iir", f"{base}_iir.txt"),
+            os.path.join(ctl_dir, "eq_fir", f"{base}_fir.txt"),
+            os.path.join(out_root, "product_configs", sys_vendor, f"{product_name}.conf")]
+
+
+def write_outputs(res: DesignResult, sys_vendor: str, product_name: str, endpoint: str,
+                  out_root: str, ctl_dir: Optional[str] = None,
+                  blob_root: str = UCM_BLOB_ROOT) -> List[str]:
+    """Write the blobs and the UCM2 product configuration of a design.
+    Returns the written paths, see :func:`output_files`."""
+    validate_dmi_field("sys_vendor", sys_vendor)
+    validate_dmi_field("product_name", product_name)
+    validate_endpoint(endpoint)
+    base = blob_base_name(sys_vendor, product_name, endpoint)
+    files = output_files(sys_vendor, product_name, endpoint, out_root, ctl_dir)
+    eqblob.write_bin(files[0], res.iir_blob)
+    eqblob.write_bin(files[1], res.fir_blob)
+    eqblob.write_sofctl_txt(files[2], res.iir_blob)
+    eqblob.write_sofctl_txt(files[3], res.fir_blob)
+    # Keep the EQs of the other endpoints in an existing product configuration
+    write_product_conf(files[4], product_conf_text(sys_vendor, product_name, endpoint, base,
+                                                   res.eq, blob_root=blob_root),
+                       endpoint=endpoint)
+    return files
+
+
+def clip_summary(clip: ClipResult) -> str:
+    """Return the clipping report with the conclusion line."""
+    if clip.margin_db < 0:
+        last = (f"The EQ clips the programme noise by {-clip.margin_db:.1f} dB, lower the EQ "
+                "gain by at least that.")
+    else:
+        last = f"Programme noise margin {clip.margin_db:.1f} dB."
+    return clip.report() + "\n" + last
+
+
 def generate(sys_vendor: str, product_name: str, endpoint: str,
              meas_files: Union[str, Sequence[str]], out_root: str = "ucm2_blobs_sof",
              ctl_dir: Optional[str] = None, opt: Optional[LevySmOptions] = None,
-             blob_root: str = UCM_BLOB_ROOT, verbose: bool = True) -> GenerateResult:
+             blob_root: str = UCM_BLOB_ROOT, verbose: bool = True,
+             fir_opt: Optional[FirOptions] = None) -> GenerateResult:
     """Design the endpoint EQ and write the UCM2 blobs and configuration.
 
     The binary blobs and the product configuration are written to the
@@ -173,37 +253,12 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
     validate_dmi_field("sys_vendor", sys_vendor)
     validate_dmi_field("product_name", product_name)
     validate_endpoint(endpoint)
-    base = blob_base_name(sys_vendor, product_name, endpoint)
     meas = load_measurement(meas_files, verbose)
-    eq = design_eq(meas, opt, verbose)
-    iir, fir = make_blobs(eq, verbose)
-    if ctl_dir is None:
-        ctl_dir = os.path.join(out_root, "sof-ctl")
-    files = [os.path.join(out_root, "ipc4", "eq_iir", f"{base}_iir.bin"),
-             os.path.join(out_root, "ipc4", "eq_fir", f"{base}_fir.bin"),
-             os.path.join(ctl_dir, "eq_iir", f"{base}_iir.txt"),
-             os.path.join(ctl_dir, "eq_fir", f"{base}_fir.txt"),
-             os.path.join(out_root, "product_configs", sys_vendor, f"{product_name}.conf")]
-    eqblob.write_bin(files[0], iir)
-    eqblob.write_bin(files[1], fir)
-    eqblob.write_sofctl_txt(files[2], iir)
-    eqblob.write_sofctl_txt(files[3], fir)
-    # Keep the EQs of the other endpoints in an existing product configuration
-    write_product_conf(files[4], product_conf_text(sys_vendor, product_name, endpoint, base, eq,
-                                                   blob_root=blob_root),
-                       endpoint=endpoint)
-    # Output level check of the quantized blobs with an independent random
-    # seed of the programme signal. A positive peak is clipping.
-    x2 = program_noise(eq.fs, eq.norm_program_noise_s, eq.norm_program_noise_crest, 2)
-    clip = clip_test(eqblob.decode_iir_blob(iir), eqblob.decode_fir_blob(fir), x2,
-                     "IEC 60268-1 programme noise, 0 dBFS peak, seed 2")
+    res = design_blobs(meas, opt, fir_opt, verbose)
+    files = write_outputs(res, sys_vendor, product_name, endpoint, out_root, ctl_dir, blob_root)
     if verbose:
         for fn in files:
             print(f"Wrote {fn}")
-        print(clip.report())
-        if clip.margin_db < 0:
-            print(f"The EQ clips the programme noise by {-clip.margin_db:.1f} dB, lower the EQ "
-                  "gain by at least that.")
-        else:
-            print(f"Programme noise margin {clip.margin_db:.1f} dB.")
-    return GenerateResult(eq, iir, fir, base, files, clip)
+        print(clip_summary(res.clip))
+    return GenerateResult(res.eq, res.iir_blob, res.fir_blob,
+                          blob_base_name(sys_vendor, product_name, endpoint), files, res.clip)
