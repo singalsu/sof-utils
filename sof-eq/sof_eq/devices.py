@@ -180,3 +180,35 @@ def mic_tag(pcm: Optional[Pcm], hw: str) -> str:
         if pcm.desc:
             return sanitize_id(pcm.desc)
     return sanitize_id(hw)
+
+
+@dataclass
+class Detection:
+    """Detected PCMs, picked devices and DMI names of a target."""
+
+    playback: List[Pcm]
+    capture: List[Pcm]
+    speaker: Optional[Pcm]
+    mic: Optional[Pcm]
+    speaker_hw: Optional[str]
+    mic_hw: Optional[str]
+    vendor: str
+    product: str
+    rec_format: Optional[str] = None
+    mic_channels: Optional[int] = None
+
+
+def detect(target: Target, speaker: Optional[str] = None, mic: Optional[str] = None,
+           probe: bool = True) -> Detection:
+    """List the PCMs, pick the speaker and the microphone unless given as
+    hw:C,D strings, read the DMI names and probe the capture format."""
+    play = parse_pcm_list(target.text(["aplay", "-l"], check=False))
+    rec = parse_pcm_list(target.text(["arecord", "-l"], check=False))
+    spk = find_pcm(play, speaker) if speaker else pick_speaker(play)
+    mpcm = find_pcm(rec, mic) if mic else pick_mic(rec)
+    vendor, product = dmi(target)
+    d = Detection(play, rec, spk, mpcm, speaker or (spk.hw if spk else None),
+                  mic or (mpcm.hw if mpcm else None), vendor, product)
+    if probe and d.mic_hw:
+        d.rec_format, d.mic_channels = probe_capture(target, d.mic_hw)
+    return d
