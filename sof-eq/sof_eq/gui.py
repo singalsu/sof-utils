@@ -313,6 +313,12 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "FIR band from (Hz)", self.firmin_spin)
         self.firmax_spin = _spin(2000, 20000, 100, f.fmax)
         r = self._grid_row(grid, r, "FIR band to (Hz)", self.firmax_spin)
+        self.flat_spin = _spin(1000, 20000, 100, 20000)
+        self.flat_spin.set_tooltip_text("No correction above this frequency, the EQ target is "
+                                        "held at its level here. 20000 for no limit. Use e.g. "
+                                        "when the microphone response is not reliable at high "
+                                        "frequencies.")
+        r = self._grid_row(grid, r, "Correct up to (Hz)", self.flat_spin)
         self.blobroot_entry = Gtk.Entry(text=UCM_BLOB_ROOT)
         r = self._grid_row(grid, r, "UCM blob root", self.blobroot_entry)
         sw = Gtk.ScrolledWindow()
@@ -778,7 +784,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
     def _design_options(self):
         opt = LevySmOptions(n_bq=self.nbq_spin.get_value_as_int(),
                             fmin=self.fmin_spin.get_value(), fmax=self.fmax_spin.get_value(),
-                            max_boost=self.boost_spin.get_value())
+                            max_boost=self.boost_spin.get_value(),
+                            f_flat=self.flat_spin.get_value() if self.flat_spin.get_value() < 20000
+                            else None)
         length = self.firlen_spin.get_value_as_int()
         fir = FirOptions(length=length + (1 - length % 2), fmin=self.firmin_spin.get_value(),
                          fmax=self.firmax_spin.get_value())
