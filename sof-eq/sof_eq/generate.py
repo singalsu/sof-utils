@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 """Endpoint EQ generator for ALSA UCM2.
 
-Port of the SOF Octave tool sof_ucm2_eq_generate.m. The IIR is a fixed HP2
-at 80 Hz and n_bq biquads fitted to the desired response with the Levy
+Port of the SOF Octave tool sof_ucm2_eq_generate.m. The IIR is a fixed HP2,
+at 80 Hz by default, and n_bq biquads fitted to the desired response with the Levy
 equation error method and Steiglitz-McBride iterations on a frequency
 warped axis. A short minimum phase FIR corrects the residual in the mid
 band, a linear phase FIR is used if the minimum phase design deviates more
@@ -114,8 +114,10 @@ def load_measurement(files: Union[str, Sequence[str]], verbose: bool = True) -> 
     return Measurement(f_ref, np.mean(stack, axis=0), len(stack))
 
 
-def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None) -> EqDesign:
-    """Equalizer setup of sof_ucm2_eq_generate.m for a measurement."""
+def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
+                highpass: float = 80.0) -> EqDesign:
+    """Equalizer setup of sof_ucm2_eq_generate.m for a measurement. The
+    target high-pass is at ``highpass`` Hz, as the fixed HP2 of the IIR."""
     if fir_opt is None:
         fir_opt = FirOptions()
     eq = EqDesign()
@@ -129,7 +131,7 @@ def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None) -> EqDe
     eq.iir_scaling = "program_noise"
     # Keep the corrected response band-limited so the fit does not chase
     # noise below the speaker's useful range or brighten the top octave.
-    eq.parametric_target_response = [[PEQ_HP2, 80, 0, 0], [PEQ_LP2, 10000, 0, 0]]
+    eq.parametric_target_response = [[PEQ_HP2, highpass, 0, 0], [PEQ_LP2, 10000, 0, 0]]
     eq.raw_f = np.asarray(meas.f, dtype=float)
     eq.raw_m_db = np.asarray(meas.m_db, dtype=float)
     # FIR for the mid band residual correction after the IIR
@@ -147,13 +149,18 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     """Fit the IIR and design the FIR for the measurement."""
     if opt is None:
         opt = LevySmOptions()
-    if opt.f_flat is not None:
-        # The FIR does not correct above the IIR correction limit either
-        fir_opt = dataclasses.replace(fir_opt or FirOptions())
-        fir_opt.fmax = min(fir_opt.fmax, opt.f_flat)
+    # The FIR does not correct outside the IIR correction range either
+    fir_opt = dataclasses.replace(fir_opt or FirOptions())
+    if opt.f_correct_lo is not None:
+        fir_opt.fmin = max(fir_opt.fmin, opt.f_correct_lo)
+    if opt.f_correct_hi is not None:
+        fir_opt.fmax = min(fir_opt.fmax, opt.f_correct_hi)
+    # A correction range outside the FIR band leaves the FIR nothing to
+    # correct, it is then a pass-through
+    fir_off = fir_opt.fmin >= fir_opt.fmax
     x_psn = program_noise(48e3, 60.0, 2.0, 1)
-    eq0 = base_design(meas, fir_opt)
-    eq0.peq = [list(r) for r in opt.fixed]
+    eq0 = base_design(meas, fir_opt, opt.highpass)
+    eq0.peq = opt.fixed_rows()
     eq0.enable_fir = False
     compute(eq0, verbose=False, x_psn=x_psn)
     z, p, k, info = levy_sm_fit(eq0.f, eq0.err_db, eq0.fs, opt)
@@ -161,12 +168,15 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
         for i, pp in enumerate(p[p.imag >= 0]):
             print(f"  IIR pole {i + 1}: f={abs(np.angle(pp)) * eq0.fs / (2 * np.pi):7.1f} Hz  "
                   f"r={abs(pp):.4f}")
-    eq = base_design(meas, fir_opt)
-    eq.peq = [list(r) for r in opt.fixed]
+    eq = base_design(meas, fir_opt, opt.highpass)
+    eq.enable_fir = not fir_off
+    eq.peq = opt.fixed_rows()
     eq.iir_extra_zpk = (z, p, k)
     eq.err_max_db = info.d_max
     eq.fit_target_db = info.d_s
-    if verbose:
+    if verbose and fir_off:
+        print("FIR: pass-through, the correction range is outside the FIR band")
+    elif verbose:
         print(f"FIR: length={eq.fir_length} taps, mid band [{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz")
     return compute(eq, verbose=verbose, x_psn=x_psn)
 

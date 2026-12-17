@@ -12,7 +12,7 @@ the allpass for the unit delay.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import List, Optional, Sequence
 
 import numpy as np
@@ -26,7 +26,8 @@ class LevySmOptions:
     """Options of :func:`levy_sm_fit`, defaults as in sof_ucm2_eq_generate.m."""
 
     n_bq: int = 3                 # number of biquads to fit, order 2 * n_bq
-    fixed: List[List[float]] = field(default_factory=lambda: [[PEQ_HP2, 80, 0, 0]])
+    highpass: float = 80.0        # fixed HP2 frequency in Hz
+    fixed: Optional[List[List[float]]] = None  # fixed rows, default the HP2 at highpass
     fmin: float = 150.0           # fit band in Hz, weight 1
     fmax: float = 8000.0
     f_lo: float = 100.0           # soft band edges, weight w_edge, 0 beyond
@@ -37,8 +38,15 @@ class LevySmOptions:
     dip_db: float = 3.0           # dB above the 1 octave smoothed target
     lambda_: float = 0.75         # frequency warping, about Bark at 48 kHz
     iter: int = 10                # Steiglitz-McBride iterations
-    f_flat: Optional[float] = None  # hold the desired response flat above, Hz
+    f_correct_lo: Optional[float] = None  # no correction below, Hz
+    f_correct_hi: Optional[float] = None  # no correction above, Hz
     nfft: int = 4096              # uniform frequency grid size
+
+    def fixed_rows(self) -> List[List[float]]:
+        """Return the fixed parametric EQ rows that are not fitted."""
+        if self.fixed is not None:
+            return [list(r) for r in self.fixed]
+        return [[PEQ_HP2, self.highpass, 0, 0]]
 
 
 @dataclass
@@ -134,9 +142,11 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
     measurement) on the log spaced frequency grid ``f``.
 
     Returns (z, p, k, info) with the zeros, poles and gain of the fitted
-    filter without the fixed rows, overall level free. With ``opt.f_flat``
-    the desired response is held at its ``f_flat`` level above it, so the
-    EQ does not correct the higher frequencies.
+    filter without the fixed rows, overall level free. With
+    ``opt.f_correct_lo`` and ``opt.f_correct_hi`` the correction by the
+    fitted biquads is held at its level at those frequencies below and
+    above them, so the EQ does not correct the lower and higher
+    frequencies.
     """
     if opt is None:
         opt = LevySmOptions()
@@ -145,19 +155,22 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
     f = np.asarray(f, dtype=float).ravel()
     d_db = np.asarray(d_db, dtype=float).ravel()
     valid = np.isfinite(d_db)
-    if opt.f_flat is not None:
-        # No correction above f_flat: the desired response continues at
-        # its level at f_flat
-        d_db = d_db.copy()
-        hold = valid & (f > opt.f_flat)
-        d_db[hold] = np.interp(np.log(opt.f_flat), np.log(f[valid]), d_db[valid])
+    lo, hi = opt.f_correct_lo, opt.f_correct_hi
+    if lo is not None and hi is not None and lo >= hi:
+        raise ValueError(f"Correction range {lo:g} - {hi:g} Hz is empty")
     # The smoothing and the boost limits apply to the correction by the
     # fitted biquads, without the fixed rows. Otherwise a limited boost
     # makes the fit boost against the fixed high-pass and cancel it.
     h_fixed = np.zeros(f.shape)
-    for row in opt.fixed:
+    for row in opt.fixed_rows():
         h_fixed += _row_db(row, f, fs)
-    d_s = smooth_noct(f, d_db - h_fixed, opt.noct, valid)
+    d_c = d_db - h_fixed
+    # No correction outside the range: the correction continues at its
+    # level at the range edges, the fixed rows still apply there
+    for edge, hold in ((lo, f < (lo or 0)), (hi, f > (hi or np.inf))):
+        if edge is not None:
+            d_c[valid & hold] = np.interp(np.log(edge), np.log(f[valid]), d_c[valid])
+    d_s = smooth_noct(f, d_c, opt.noct, valid)
     jm = valid & (f >= 500) & (f <= 5000)
     ref = np.median(d_s[jm])
     d_max = (ref + opt.max_boost) * np.ones(f.shape)

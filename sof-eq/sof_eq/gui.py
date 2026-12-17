@@ -301,6 +301,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r += 1
         self.nbq_spin = _spin(1, 7, 1, d.n_bq)
         r = self._grid_row(grid, r, "Fitted IIR biquads", self.nbq_spin)
+        self.hp_spin = _spin(20, 1000, 10, d.highpass)
+        self.hp_spin.set_tooltip_text("Fixed 2nd order high-pass of the IIR EQ, also the "
+                                      "high-pass of the EQ target.")
+        r = self._grid_row(grid, r, "High-pass (Hz)", self.hp_spin)
         self.fmin_spin = _spin(50, 1000, 10, d.fmin)
         r = self._grid_row(grid, r, "IIR fit from (Hz)", self.fmin_spin)
         self.fmax_spin = _spin(2000, 20000, 100, d.fmax)
@@ -313,12 +317,22 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "FIR band from (Hz)", self.firmin_spin)
         self.firmax_spin = _spin(2000, 20000, 100, f.fmax)
         r = self._grid_row(grid, r, "FIR band to (Hz)", self.firmax_spin)
-        self.flat_spin = _spin(1000, 20000, 100, 20000)
-        self.flat_spin.set_tooltip_text("No correction above this frequency, the EQ target is "
-                                        "held at its level here. 20000 for no limit. Use e.g. "
-                                        "when the microphone response is not reliable at high "
-                                        "frequencies.")
-        r = self._grid_row(grid, r, "Correct up to (Hz)", self.flat_spin)
+        self.corr_lo_spin = _spin(20, 10000, 10, 20)
+        self.corr_lo_spin.set_tooltip_text("No correction below this frequency, the EQ target "
+                                           "is held at its level here. 20 for no limit. Use "
+                                           "e.g. to leave the bass uncorrected.")
+        self.corr_hi_spin = _spin(1000, 20000, 100, 20000)
+        self.corr_hi_spin.set_tooltip_text("No correction above this frequency, the EQ target "
+                                           "is held at its level here. 20000 for no limit. Use "
+                                           "e.g. when the microphone response is not reliable "
+                                           "at high frequencies.")
+        corr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        for w in (self.corr_lo_spin, self.corr_hi_spin):
+            w.set_hexpand(True)
+        corr.append(self.corr_lo_spin)
+        corr.append(Gtk.Label(label="-"))
+        corr.append(self.corr_hi_spin)
+        r = self._grid_row(grid, r, "Correct (Hz)", corr)
         self.blobroot_entry = Gtk.Entry(text=UCM_BLOB_ROOT)
         r = self._grid_row(grid, r, "UCM blob root", self.blobroot_entry)
         sw = Gtk.ScrolledWindow()
@@ -782,11 +796,14 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self._drc_guard = False
 
     def _design_options(self):
+        lo = self.corr_lo_spin.get_value()
+        hi = self.corr_hi_spin.get_value()
         opt = LevySmOptions(n_bq=self.nbq_spin.get_value_as_int(),
+                            highpass=self.hp_spin.get_value(),
                             fmin=self.fmin_spin.get_value(), fmax=self.fmax_spin.get_value(),
                             max_boost=self.boost_spin.get_value(),
-                            f_flat=self.flat_spin.get_value() if self.flat_spin.get_value() < 20000
-                            else None)
+                            f_correct_lo=lo if lo > 20 else None,
+                            f_correct_hi=hi if hi < 20000 else None)
         length = self.firlen_spin.get_value_as_int()
         fir = FirOptions(length=length + (1 - length % 2), fmin=self.firmin_spin.get_value(),
                          fmax=self.firmax_spin.get_value())
