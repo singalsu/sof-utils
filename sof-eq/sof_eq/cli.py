@@ -1,0 +1,196 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""Command line interface of sof-eq."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from typing import List, Optional
+
+from . import __version__
+from .levy_sm import LevySmOptions
+
+
+def _add_measure_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--ssh", metavar="USER@HOST", help="measure a device over SSH")
+    p.add_argument("--speaker", metavar="hw:C,D", help="speaker PCM (default: detect)")
+    p.add_argument("--mic", metavar="hw:C,D", help="microphone PCM (default: detect)")
+    p.add_argument("--speaker-channels", type=int, default=2, metavar="N",
+                   help="speaker channels, each is measured in turn (default: 2)")
+    p.add_argument("--mic-channels", type=int, metavar="N",
+                   help="microphone channels (default: probe)")
+    p.add_argument("--rec-fmt", metavar="FMT", help="capture format (default: probe)")
+    p.add_argument("--cal", metavar="FILE", help="microphone calibration file")
+    p.add_argument("--prep", action="store_true",
+                   help="set the SOF EQs of the speaker card to pass-through and the DRC, MBDRC "
+                        "and TDFB switches off before measuring (not restored)")
+    p.add_argument("--dir", default="sof_eq_data", help="data directory (default: sof_eq_data)")
+    p.add_argument("--id", dest="meas_id", help="measurement id (default: DMI vendor, product "
+                   "and microphone)")
+    p.add_argument("--no-plots", action="store_true", help="do not write PNG plots")
+
+
+def _add_design_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--endpoint", default="speaker",
+                   help="endpoint, e.g. speaker or headphone (default: speaker)")
+    p.add_argument("--out", default="ucm2_blobs_sof",
+                   help="output directory for the UCM2 blobs tree (default: ucm2_blobs_sof)")
+    p.add_argument("--n-bq", type=int, default=3,
+                   help="number of fitted IIR biquads, plus the HP2 (default: 3)")
+    p.add_argument("--blob-root", default="/usr/share/alsa/ucm2/blobs/sof",
+                   help="blob directory used in the UCM product configuration")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Return the argument parser."""
+    ap = argparse.ArgumentParser(
+        prog="sof-eq",
+        description="SOF speaker EQ measurement and ALSA UCM2 EQ blob generator")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = ap.add_subparsers(dest="cmd", metavar="COMMAND")
+
+    p = sub.add_parser("measure", help="measure the speaker response with an MLS signal")
+    _add_measure_args(p)
+    p.add_argument("--dry-run", action="store_true", help="show the devices and exit")
+
+    p = sub.add_parser("design", help="design the EQ from measurement files")
+    p.add_argument("--vendor", required=True, help="DMI sys_vendor, e.g. LENOVO")
+    p.add_argument("--product", required=True, help="DMI product_name, e.g. 21AJS29M0Q")
+    p.add_argument("meas", nargs="+", help="[freq, resp...] measurement text files")
+    _add_design_args(p)
+    p.add_argument("--plots", metavar="DIR", help="write PNG plots of the design into DIR")
+
+    p = sub.add_parser("run", help="measure and design the EQ for the device")
+    _add_measure_args(p)
+    _add_design_args(p)
+    p.add_argument("--vendor", help="DMI sys_vendor (default: read from the device)")
+    p.add_argument("--product", help="DMI product_name (default: read from the device)")
+
+    p = sub.add_parser("selftest", help="check the MLS analysis with a simulated response")
+    return ap
+
+
+def _plot(spec, path: str) -> None:
+    from .plot import save_png
+    save_png(spec, path)
+    print(f"Wrote {path}")
+
+
+def cmd_measure(args, design_after: bool = False) -> Optional[str]:
+    """Run the measurement, return the response text file path."""
+    from . import devices, measure, prep
+    from .target import Target
+
+    target = Target(args.ssh)
+    play = devices.parse_pcm_list(target.text(["aplay", "-l"], check=False))
+    rec = devices.parse_pcm_list(target.text(["arecord", "-l"], check=False))
+    spk = devices.find_pcm(play, args.speaker) if args.speaker else devices.pick_speaker(play)
+    mic = devices.find_pcm(rec, args.mic) if args.mic else devices.pick_mic(rec)
+    spk_hw = args.speaker or (spk.hw if spk else None)
+    mic_hw = args.mic or (mic.hw if mic else None)
+    if not spk_hw or not mic_hw:
+        print("Could not identify the speaker and microphone PCMs, use --speaker and --mic",
+              file=sys.stderr)
+        return None
+    vendor, product = devices.dmi(target)
+    fmt_p, ch_p = (None, None)
+    if args.rec_fmt is None or args.mic_channels is None:
+        fmt_p, ch_p = devices.probe_capture(target, mic_hw)
+    rec_fmt = args.rec_fmt or fmt_p
+    nch = args.mic_channels or ch_p or 1
+    meas_id = args.meas_id
+    if not meas_id:
+        parts = [devices.sanitize_id(s) for s in (vendor, product) if devices.sanitize_id(s)]
+        meas_id = "_".join(parts + [devices.mic_tag(mic, mic_hw)]) or "unknown"
+        meas_id = measure.unique_id(args.dir, meas_id)
+    print(f"Target       : {target.name}")
+    print(f"DMI          : {vendor or '<unknown>'} / {product or '<unknown>'}")
+    print(f"Speaker      : {spk_hw}  ({spk.card_name + ', ' + spk.reason if spk else 'override'})")
+    print(f"Microphone   : {mic_hw}  ({mic.card_name + ', ' + mic.reason if mic else 'override'})")
+    print(f"Rec format   : {rec_fmt}, {nch} channels")
+    print(f"Mic cal file : {args.cal or '<none>'}")
+    print(f"Id           : {meas_id}")
+    if mic is not None and devices.is_webcam(mic.card_name):
+        print("Warning: the microphone looks like a webcam, consider --mic hw:C,D")
+    if mic is None or not devices.is_measurement_mic(mic.card_name + " " + mic.card_id):
+        print("Note: no calibrated measurement microphone (UMM-6/UMIK/MiniDSP) detected")
+    if getattr(args, "dry_run", False):
+        return None
+    if args.prep:
+        card = devices.card_of(spk_hw)
+        if card is None:
+            print(f"Cannot get the card number of {spk_hw}", file=sys.stderr)
+            return None
+        prep.prep_passthrough(target, card)
+    cfg = measure.MeasureConfig(speaker=spk_hw, mic=mic_hw,
+                                speaker_channels=args.speaker_channels, mic_channels=nch,
+                                rec_format=rec_fmt, calibration=args.cal)
+    result = measure.measure(target, cfg)
+    for fn in measure.save_result(result, args.dir, meas_id):
+        print(f"Wrote {fn}")
+    if not args.no_plots:
+        from .plot import measurement_spec
+        _plot(measurement_spec(result.response, f"Measured frequency response: {meas_id}"),
+              os.path.join(args.dir, f"mls-{meas_id}.png"))
+    if design_after:
+        args.vendor = args.vendor or vendor
+        args.product = args.product or product
+    return os.path.join(args.dir, f"mls-{meas_id}.txt")
+
+
+def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
+    """Design the EQ and write the blobs."""
+    from .generate import generate
+
+    if not args.vendor or not args.product:
+        print("DMI vendor and product are needed, use --vendor and --product", file=sys.stderr)
+        return 2
+    opt = LevySmOptions(n_bq=args.n_bq)
+    res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,
+                   blob_root=args.blob_root)
+    if plot_dir:
+        from .plot import design_specs
+        os.makedirs(plot_dir, exist_ok=True)
+        for stem, spec in design_specs(res.eq):
+            _plot(spec, os.path.join(plot_dir, f"eq-{res.base}-{stem}.png"))
+    print()
+    print(f"To install, copy the contents of {args.out}/ into the UCM2 blobs/sof directory, e.g.")
+    print(f"    sudo cp -r {args.out}/ipc4 {args.out}/product_configs {args.blob_root}/")
+    return 0 if res.clip.margin_db >= 0 else 1
+
+
+def cmd_selftest() -> int:
+    """Run the MLS self test."""
+    from . import measure, mls
+    from .target import Target
+
+    cfg = measure.MeasureConfig(speaker="", mic="", selftest=True)
+    res = measure.measure(Target(), cfg)
+    e_db = mls.selftest_error_db(res.response)
+    ok = e_db < -30
+    print(f"{'Passed' if ok else 'Failed'} self test. Response RMS error is {e_db:4.1f} dB.")
+    return 0 if ok else 1
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    """Entry point."""
+    ap = build_parser()
+    args = ap.parse_args(argv)
+    try:
+        if args.cmd == "measure":
+            return 0 if cmd_measure(args) or args.dry_run else 1
+        if args.cmd == "design":
+            return cmd_design(args, args.meas, args.plots)
+        if args.cmd == "run":
+            txt = cmd_measure(args, design_after=True)
+            if not txt:
+                return 1
+            return cmd_design(args, [txt], None if args.no_plots else args.dir)
+        if args.cmd == "selftest":
+            return cmd_selftest()
+    except (OSError, RuntimeError, ValueError) as e:
+        print(f"sof-eq: error: {e}", file=sys.stderr)
+        return 1
+    ap.print_help()
+    return 0
