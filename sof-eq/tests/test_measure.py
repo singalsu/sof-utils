@@ -1,0 +1,395 @@
+# SPDX-License-Identifier: BSD-3-Clause
+"""Tests of the MLS measurement signal processing and device detection."""
+
+import contextlib
+import io
+import os
+import re
+import subprocess
+import sys
+import unittest
+from unittest import mock
+
+import numpy as np
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import octave_ref as ref  # noqa: E402
+from sof_eq import devices, mls, prep, wavio  # noqa: E402
+from sof_eq.target import Target  # noqa: E402
+
+APLAY_L = """**** List of PLAYBACK Hardware Devices ****
+card 0: sofhdadsp [sof-hda-dsp], device 0: HDA Analog (*) []
+  Subdevices: 1/1
+card 0: sofhdadsp [sof-hda-dsp], device 3: HDMI1 (*) [HDMI 1]
+card 0: sofhdadsp [sof-hda-dsp], device 31: Deepbuffer HDA Analog (*) []
+"""
+
+ARECORD_L = """**** List of CAPTURE Hardware Devices ****
+card 0: sofhdadsp [sof-hda-dsp], device 0: HDA Analog (*) []
+card 0: sofhdadsp [sof-hda-dsp], device 6: DMIC Raw (*) []
+card 1: C920 [HD Pro Webcam C920], device 0: USB Audio [USB Audio]
+card 2: UMM6 [UMM-6], device 0: USB Audio [USB Audio]
+"""
+
+
+class TestMls(unittest.TestCase):
+    def test_mls_bits_match_octave(self):
+        bits, _ = mls.mlsp12(1, len(ref.MLS12_FIRST))
+        self.assertEqual([int(b) for b in bits], ref.MLS12_FIRST)
+
+    def test_selftest(self):
+        z, mref = mls.test_signal()
+        cap = mls.selftest_capture(z, nch=2)
+        d = mls.find_test_signal(cap)
+        self.assertIsNotNone(d)
+        resp = mls.calc_response(mref, cap[d:d + mref.size, :])
+        self.assertLess(mls.selftest_error_db(resp), -30)
+
+    def test_markers_not_found_in_noise(self):
+        rng = np.random.default_rng(1)
+        with contextlib.redirect_stdout(io.StringIO()):
+            d = mls.find_test_signal(1e-3 * rng.standard_normal(7 * mls.FS))
+        self.assertIsNone(d)
+
+    def test_silent_capture(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertIsNone(mls.find_test_signal(np.zeros((48000 * 8, 2))))
+        _z, ref = mls.test_signal()
+        with self.assertRaises(ValueError):
+            mls.calc_response(ref, np.zeros((ref.size, 1)))
+
+    def test_mic_on_second_channel(self):
+        from sof_eq import measure
+        cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                    mic_channels=2)
+
+        def capture(_target, _cfg, wav, _t):
+            x, _fs = wavio.decode_wav(wav)
+            r = np.zeros((x.shape[0] + 48000, 2))
+            r[1000:1000 + x.shape[0], 1] = 0.3 * x[:, 0]
+            return r
+
+        with mock.patch.object(measure, "_capture_while_playing", side_effect=capture):
+            res = measure.measure(None, cfg, log=lambda s: None)
+        self.assertEqual(res.response.labels, ["p1-r2"])
+        self.assertTrue(any("channel 1 is silent" in w for w in res.warnings))
+        self.assertTrue(np.all(np.isfinite(res.response.m_db)))
+
+    def test_noise_channel_is_not_used(self):
+        from sof_eq import measure
+        cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                    mic_channels=2)
+        rng = np.random.default_rng(3)
+
+        def capture(_target, _cfg, wav, _t):
+            x, _fs = wavio.decode_wav(wav)
+            r = 1e-3 * rng.standard_normal((x.shape[0] + 48000, 2))
+            r[1000:1000 + x.shape[0], 1] += 0.3 * x[:, 0]
+            return r
+
+        with mock.patch.object(measure, "_capture_while_playing", side_effect=capture):
+            res = measure.measure(None, cfg, log=lambda s: None)
+        self.assertEqual(res.response.labels, ["p1-r2"])
+        self.assertTrue(any("channel 1 has no test signal" in w for w in res.warnings))
+
+    def test_wav_roundtrip(self):
+        x = np.stack([np.linspace(-0.5, 0.5, 100), np.zeros(100)], axis=1)
+        for bits in (16, 24, 32):
+            y, fs = wavio.decode_wav(wavio.encode_wav(x, 48000, bits))
+            self.assertEqual(fs, 48000)
+            np.testing.assert_allclose(y, x, atol=2.0 ** (1 - bits))
+
+    def test_wav_24_bit_containers(self):
+        import struct
+        x = np.array([[0.5, -0.25], [-1.0, 0.125]])
+        v = np.round(x * 2**23).astype(np.int64) & 0xFFFFFF
+
+        def wav(bits, block, data):
+            fmt = struct.pack("<HHIIHH", 1, 2, 48000, 48000 * block, block, bits)
+            body = b"WAVE" + b"fmt " + struct.pack("<I", 16) + fmt + b"data" + struct.pack(
+                "<I", len(data)) + data
+            return b"RIFF" + struct.pack("<I", len(body)) + body
+
+        s24_le = v.astype("<u4").tobytes()
+        s24_3le = b"".join(int(s).to_bytes(3, "little") for s in v.ravel())
+        for buf in (wav(32, 6, s24_le), wav(24, 8, s24_le), wav(24, 6, s24_3le)):
+            y, fs = wavio.decode_wav(buf)
+            self.assertEqual(fs, 48000)
+            np.testing.assert_allclose(y, x)
+
+    def test_empty_calibration_is_rejected(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write('"UMM-6 calibration"\n')
+        try:
+            with self.assertRaises(ValueError):
+                mls.read_calibration(fh.name)
+        finally:
+            os.unlink(fh.name)
+
+    def test_loud_noise_channel_does_not_hide_the_mic(self):
+        z, _ref = mls.test_signal()
+        rng = np.random.default_rng(4)
+        r = np.zeros((z.size + 2 * 48000, 2))
+        r[:, 0] = 0.3 * rng.standard_normal(r.shape[0])     # louder than the mic
+        r[48000:48000 + z.size, 1] = 0.05 * z
+        with contextlib.redirect_stdout(io.StringIO()):
+            d = mls.find_test_signal(r)
+        self.assertIsNotNone(d)
+        self.assertEqual(d, mls.find_test_signal(r[:, 1]))
+
+    def test_capture_saved_with_its_precision(self):
+        import tempfile
+        from sof_eq import measure
+        for fmt, bits in (("S16_LE", 16), ("S24_LE", 32)):
+            cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                        mic_channels=1, rec_format=fmt)
+
+            def capture(_target, _cfg, wav, _t):
+                x, _fs = wavio.decode_wav(wav)
+                r = np.zeros((x.shape[0] + 48000, 1))
+                r[1000:1000 + x.shape[0], 0] = 0.3 * x[:, 0]
+                return r
+
+            with mock.patch.object(measure, "_capture_while_playing", side_effect=capture):
+                res = measure.measure(None, cfg, log=lambda s: None)
+            self.assertEqual(res.capture_bits, bits)
+            with tempfile.TemporaryDirectory() as d:
+                files = measure.save_result(res, d, "x")
+                with open(files[1], "rb") as fh:
+                    buf = fh.read()
+            self.assertEqual(int.from_bytes(buf[34:36], "little"), bits)
+
+    def test_weak_mic_and_noise_channel(self):
+        # Correlation peak of the mic about 0.1, of the noise about 0.02
+        from sof_eq import measure
+        cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                    mic_channels=2)
+        rng = np.random.default_rng(5)
+
+        def capture(_target, _cfg, wav, _t):
+            x, _fs = wavio.decode_wav(wav)
+            r = 0.03 * rng.standard_normal((x.shape[0] + 48000, 2))
+            r[1000:1000 + x.shape[0], 1] += 0.01 * x[:, 0]
+            return r
+
+        _z, ref = mls.test_signal()
+        r = capture(None, None, wavio.encode_wav(np.zeros((10, 1)), 48000, 16), 0)
+        self.assertLess(mls.mls_peak(r[:ref.size, 0], ref), 0.03)
+        with mock.patch.object(measure, "_capture_while_playing", side_effect=capture), \
+                mock.patch.object(mls, "find_test_signal", return_value=1000 + 9600):
+            res = measure.measure(None, cfg, log=lambda s: None)
+        self.assertEqual(res.response.labels, ["p1-r2"])
+        self.assertTrue(any("channel 1 has no test signal" in w for w in res.warnings))
+
+    def test_bad_calibration_fails_before_playback(self):
+        from sof_eq import measure
+        cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                    mic_channels=1, calibration="/nonexistent/cal.txt")
+        with mock.patch.object(measure, "_capture_while_playing") as cap:
+            with self.assertRaises(OSError):
+                measure.measure(None, cfg, log=lambda s: None)
+        cap.assert_not_called()
+
+    def test_calibration_without_overlap_fails_before_playback(self):
+        import tempfile
+        from sof_eq import measure
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write('"UMM-6"\n30000 1.0\n40000 2.0\n')
+        try:
+            cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                        mic_channels=1, calibration=fh.name)
+            with mock.patch.object(measure, "_capture_while_playing") as cap:
+                with self.assertRaisesRegex(ValueError, "does not cover"):
+                    measure.measure(None, cfg, log=lambda s: None)
+            cap.assert_not_called()
+        finally:
+            os.unlink(fh.name)
+
+    def test_full_band_calibration_is_applied(self):
+        import tempfile
+        from sof_eq import measure
+        with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+            fh.write('"UMM-6"\n20 3.0\n20000 3.0\n')
+
+        def capture(_target, _cfg, wav, _t):
+            x, _fs = wavio.decode_wav(wav)
+            r = np.zeros((x.shape[0] + 48000, 1))
+            r[1000:1000 + x.shape[0], 0] = 0.3 * x[:, 0]
+            return r
+
+        try:
+            cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                        mic_channels=1, calibration=fh.name)
+            with mock.patch.object(measure, "_capture_while_playing", side_effect=capture):
+                res = measure.measure(None, cfg, log=lambda s: None)
+            self.assertGreater(res.response.f.size, mls.NUM_FREQS - 5)
+        finally:
+            os.unlink(fh.name)
+
+    def test_playback_device(self):
+        from sof_eq import measure
+        self.assertEqual(measure.playback_device("hw:0,0"), "plughw:0,0")
+        self.assertEqual(measure.playback_device("default"), "default")
+
+    def test_calibration_must_cover_the_alignment(self):
+        import tempfile
+        from sof_eq import measure
+        for rows in ("2000 1.0\n20000 2.0\n", "100 1.0\n500 2.0\n", "100 1.0\n3000 2.0\n"):
+            with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
+                fh.write('"UMM-6"\n' + rows)
+            try:
+                cfg = measure.MeasureConfig(speaker="hw:0,0", mic="hw:2,0", speaker_channels=1,
+                                            mic_channels=1, calibration=fh.name)
+                with mock.patch.object(measure, "_capture_while_playing") as cap:
+                    with self.assertRaises(ValueError):
+                        measure.measure(None, cfg, log=lambda s: None)
+                cap.assert_not_called()
+            finally:
+                os.unlink(fh.name)
+
+    def test_align_bin_at_the_last_frequency(self):
+        resp = mls.MlsResponse(np.array([100.0, 500.0, 1000.0]),
+                               np.array([[1.0], [2.0], [3.0]]))
+        np.testing.assert_allclose(resp.aligned()[:, 0], [-2.0, -1.0, 0.0])
+        with self.assertRaises(ValueError):
+            mls.MlsResponse(np.array([2000.0]), np.zeros((1, 1))).aligned()
+
+    def test_calibration(self):
+        resp = mls.MlsResponse(np.array([50.0, 100.0, 1000.0, 30000.0]), np.zeros((4, 1)))
+        cal = mls.MicCalibration(np.array([20.0, 20000.0]), np.array([1.0, 3.0]))
+        out = mls.apply_calibration(resp, cal)
+        self.assertEqual(out.f.size, 3)
+        self.assertLess(out.m_db[0, 0], -1.0)
+
+
+class TestDevices(unittest.TestCase):
+    def test_pick_speaker(self):
+        spk = devices.pick_speaker(devices.parse_pcm_list(APLAY_L))
+        self.assertEqual((spk.hw, spk.reason), ("hw:0,0", "sof-analog"))
+        # "dp" inside "headphone" is not DisplayPort
+        pcms = [devices.Pcm(0, 3, "sofhdadsp", "sof-hda-dsp", "HDMI1"),
+                devices.Pcm(0, 5, "sofhdadsp", "sof-hda-dsp", "DP2"),
+                devices.Pcm(0, 0, "sofsoundwire", "sof-soundwire", "Speaker and Headphone")]
+        spk = devices.pick_speaker(pcms)
+        self.assertEqual((spk.hw, spk.reason), ("hw:0,0", "speaker"))
+
+    def test_pick_measurement_mic(self):
+        mic = devices.pick_mic(devices.parse_pcm_list(ARECORD_L))
+        self.assertEqual((mic.hw, mic.reason), ("hw:2,0", "measurement-usb"))
+        self.assertEqual(devices.mic_tag(mic, mic.hw), "umm_6")
+
+    def test_probe_prefers_24_bit(self):
+        class T:
+            def __init__(self, text):
+                self.out = text
+
+            def text(self, cmd, check=True):
+                return self.out
+        hw = "FORMAT:  S16_LE S24_3LE\nCHANNELS: [1 2]\n"
+        self.assertEqual(devices.probe_capture(T(hw), "hw:2,0"), ("S24_3LE", 2))
+        hw = "FORMAT:  S16_LE S32_LE S24_3LE\nCHANNELS: 1\n"
+        self.assertEqual(devices.probe_capture(T(hw), "hw:2,0"), ("S32_LE", 1))
+        # A format the WAV decoder cannot handle is not chosen
+        self.assertEqual(devices.probe_capture(T("FORMAT:  U8\nCHANNELS: 2\n"), "hw:2,0"),
+                         (None, 2))
+
+    def test_probe_runs_in_c_locale(self):
+        cmds = []
+
+        class T:
+            def text(self, cmd, check=True):
+                cmds.append(cmd)
+                return ""
+        self.assertEqual(devices.probe_capture(T(), "hw:2,0"), ("S16_LE", 1))
+        self.assertEqual(cmds[0][:3], ["env", "LC_ALL=C", "arecord"])
+
+    def test_webcam_is_skipped(self):
+        pcms = devices.parse_pcm_list(ARECORD_L.replace(
+            "card 2: UMM6 [UMM-6], device 0: USB Audio [USB Audio]\n", ""))
+        mic = devices.pick_mic(pcms)
+        self.assertEqual((mic.hw, mic.reason), ("hw:0,6", "sof-dmic"))
+
+
+# amixer -c 0 controls of a laptop with HDA analog playback and DMIC
+AMIXER_CONTROLS = """numid=41,iface=MIXER,name='Analog Capture IIR Eq'
+numid=47,iface=MIXER,name='DMIC0 Capture IIR Eq'
+numid=45,iface=MIXER,name='Dmic0 Capture DRC bytes'
+numid=46,iface=MIXER,name='Dmic0 Capture DRC switch'
+numid=43,iface=MIXER,name='Dmic0 Capture TDFB beam switch'
+numid=39,iface=MIXER,name='Post Mixer Analog Playback DRC bytes'
+numid=40,iface=MIXER,name='Post Mixer Analog Playback DRC switch'
+numid=38,iface=MIXER,name='Post Mixer Analog Playback FIR Eq bytes'
+numid=37,iface=MIXER,name='Post Mixer Analog Playback IIR Eq bytes'
+"""
+
+
+class FakeTarget(Target):
+    """Target that answers the amixer, sof-ctl and file commands of prep."""
+
+    def __init__(self, controls=AMIXER_CONTROLS, fail=()):
+        super().__init__()
+        self.controls = controls
+        self.fail = list(fail)      # regexes of command lines that fail
+        self.files = {}
+        self.cmds = []
+        self.ntemp = 0
+
+    def run(self, cmd, check=True, input_bytes=None, timeout=None):
+        line = " ".join(cmd)
+        self.cmds.append(line)
+        rc, out = 0, ""
+        if any(re.search(f, line) for f in self.fail):
+            rc = 1
+        elif cmd[0] == "mktemp":
+            self.ntemp += 1
+            out = f"/tmp/sof-eq-{self.ntemp:08d}\n"
+        elif cmd[:2] == ["sh", "-c"]:
+            self.files[cmd[2].split("> ", 1)[1].strip("'")] = input_bytes
+        elif cmd[0] == "rm":
+            self.files.pop(cmd[-1], None)
+        elif cmd[0] == "amixer" and cmd[-1] == "controls":
+            out = self.controls
+        elif cmd[0] == "amixer" and "cget" in cmd:
+            out = "  : values=on\n"
+        elif cmd[0] == "sof-ctl" and "-s" not in cmd:
+            out = "Control size is 512.\n"
+        if check and rc:
+            from sof_eq.target import TargetError
+            raise TargetError(f"Command failed ({rc}): {line}")
+        return subprocess.CompletedProcess(cmd, rc, out.encode(), b"")
+
+
+class TestPrep(unittest.TestCase):
+    def test_unique_temp_files_removed(self):
+        t = FakeTarget()
+        prep.prep_passthrough(t, 0, log=lambda s: None)
+        prep.prep_passthrough(t, 0, log=lambda s: None)
+        sets = [c.split()[-1] for c in t.cmds if c.startswith("sof-ctl") and " -s " in c]
+        self.assertTrue(sets)
+        self.assertTrue(all(p.startswith("/tmp/sof-eq-") for p in sets))
+        self.assertEqual(len(set(c for c in t.cmds if c.startswith("mktemp"))), 1)
+        self.assertEqual(t.ntemp, 4)
+        self.assertEqual(t.files, {})
+
+    def test_prep_failure_raises(self):
+        t = FakeTarget(fail=[r"^sof-ctl .*Playback IIR Eq bytes -s"])
+        with self.assertRaises(prep.PrepError) as cm:
+            prep.prep_passthrough(t, 0, log=lambda s: None)
+        self.assertIn("Post Mixer Analog Playback IIR Eq bytes", str(cm.exception))
+        self.assertEqual(t.files, {})
+        t = FakeTarget(fail=[r"^amixer .*DRC switch off"])
+        with self.assertRaises(prep.PrepError):
+            prep.prep_passthrough(t, 0, log=lambda s: None)
+        t = FakeTarget(fail=[r"^sof-ctl .*Playback FIR Eq bytes$"])
+        with self.assertRaises(prep.PrepError) as cm:
+            prep.prep_passthrough(t, 0, log=lambda s: None)
+        self.assertIn("Post Mixer Analog Playback FIR Eq bytes", str(cm.exception))
+        self.assertEqual(prep.prep_passthrough(FakeTarget(), 0, log=lambda s: None)[0],
+                         "Prep: card=hw:0")
+
+
+if __name__ == "__main__":
+    unittest.main()
