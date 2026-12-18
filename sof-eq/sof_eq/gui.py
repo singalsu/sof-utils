@@ -27,12 +27,13 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DesignResult, FirOptions, clip_summary, design_blobs,  # noqa: E402
-                       load_measurement, write_outputs)
+                       load_measurement, write_ucm_tarball)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
 from .plot import PlotSpec, design_specs, draw_plot, measurement_spec, save_png  # noqa: E402
 from .target import Target, TargetError  # noqa: E402
-from .ucm_conf import UCM_BLOB_ROOT, blob_base_name, install_hint  # noqa: E402
+from .ucm_conf import (UCM_BLOB_ROOT, blob_base_name, tarball_install_hint,  # noqa: E402
+                       validate_dmi_field)
 
 APP_ID = "org.thesofproject.SofEq"
 
@@ -208,8 +209,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.spinner = Gtk.Spinner()
         hbar.pack_end(self.spinner)
         self.export_btn = Gtk.Button(label="Export UCM…")
-        self.export_btn.set_tooltip_text("Write the UCM2 blobs, product configuration, sof-ctl "
-                                         "blobs and plots into a folder")
+        self.export_btn.set_tooltip_text("Write the UCM2 blobs and product configuration as a "
+                                         "tar.gz to extract into the UCM2 blobs/sof directory, "
+                                         "and the sof-ctl blobs and plots, into a folder")
         self.export_btn.connect("clicked", lambda _b: self.on_export())
         hbar.pack_end(self.export_btn)
 
@@ -914,11 +916,14 @@ class SofEqWindow(Gtk.ApplicationWindow):
         product = self.product_entry.get_text().strip()
         endpoint = self.endpoint_entry.get_text().strip()
         try:
+            # The names are also directories and files of the UCM2 tree
+            validate_dmi_field("sys_vendor", vendor)
+            validate_dmi_field("product_name", product)
             base = blob_base_name(vendor, product, endpoint)
         except ValueError as e:
             self.log(f"Export: {e}")
             return
-        dlg = Gtk.FileDialog(title="Export UCM2 blobs into folder")
+        dlg = Gtk.FileDialog(title="Export UCM2 tarball into folder")
 
         def chosen(d, res):
             try:
@@ -932,9 +937,23 @@ class SofEqWindow(Gtk.ApplicationWindow):
     def _export_to(self, out: str, vendor: str, product: str, endpoint: str, base: str) -> None:
         design = self.design
         blob_root = self.blobroot_entry.get_text().strip() or UCM_BLOB_ROOT
+        target = self.target()
 
         def work():
-            files = write_outputs(design, vendor, product, endpoint, out, blob_root=blob_root)
+            # Merge with the product config installed on the target, the
+            # tarball replaces it when extracted. Only a missing file is
+            # empty, a failed read stops the export so that the tarball
+            # does not drop the EQs of the other endpoints.
+            conf = os.path.join(blob_root, "product_configs", vendor, f"{product}.conf")
+            try:
+                installed = target.read_file_if_exists(conf)
+            except TargetError as e:
+                raise TargetError(f"Cannot read {conf} of {target.name}, not exported: {e}") from e
+            if installed.strip():
+                self.log(f"Merging with {conf} of {target.name}")
+            tar_path, files = write_ucm_tarball(design, vendor, product, endpoint, out,
+                                                blob_root=blob_root, installed_conf=installed)
+            files.insert(0, tar_path)
             pdir = os.path.join(out, "plots")
             os.makedirs(pdir, exist_ok=True)
             for stem, spec in design_specs(design.eq):
@@ -946,7 +965,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         def done(files) -> None:
             for fn in files:
                 self.log(f"Wrote {fn}")
-            for line in install_hint(out, blob_root, vendor, product, endpoint):
+            for line in tarball_install_hint(files[0], blob_root):
                 self.log(line)
 
         self.run_job("Export", work, done)

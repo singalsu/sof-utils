@@ -60,6 +60,22 @@ class Target:
         p = self.run(["cat", path], check=False)
         return p.stdout.decode(errors="replace") if p.returncode == 0 else ""
 
+    def read_file_if_exists(self, path: str) -> str:
+        """Return a text file of the target, empty if it does not exist.
+        Unlike :meth:`read_file`, raise :class:`TargetError` if the file
+        exists but cannot be read or if the target cannot be reached, so a
+        caller can tell a missing file from a failed read."""
+        # Only cat's ENOENT error is a missing file. A "test -e" would also
+        # be false for a file in a directory that cannot be searched. SSH
+        # fails with 255, also if its own messages say "No such file".
+        p = self.run(["env", "LC_ALL=C", "cat", "--", path], check=False)
+        if p.returncode == 0:
+            return p.stdout.decode(errors="replace")
+        err = p.stderr.decode(errors="replace").strip()
+        if p.returncode == 1 and "No such file or directory" in err:
+            return ""
+        raise TargetError(f"Cannot read {path} ({p.returncode}): {err}")
+
     def write_file(self, path: str, data: bytes) -> None:
         """Write ``data`` to ``path`` on the target."""
         self.run(["sh", "-c", f"cat > {shlex.quote(path)}"], input_bytes=data)

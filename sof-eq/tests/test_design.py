@@ -77,6 +77,46 @@ class TestGenerate(unittest.TestCase):
             self.assertLess(np.ptp(d), 0.05)
             self.assertLess(abs(np.mean(d)), 1.0)
 
+    def test_ucm_tarball_extracts_into_the_blob_root(self):
+        import tarfile
+        from sof_eq import ucm_conf
+        installed = ("# sof-eq headphone EQ begin\n"
+                     'Define.PostMixerAnalogPlaybackHeadphoneIirBlob "hp.bin"\n'
+                     "# sof-eq headphone EQ end\n")
+        with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as root:
+            tar_path, files = generate.write_ucm_tarball(
+                self.res, "ACME", "LAPTOP-1", "speaker", out, blob_root=root,
+                installed_conf=installed)
+            self.assertEqual(os.path.basename(tar_path), "speaker_acme_laptop_1_ucm2.tar.gz")
+            self.assertEqual(sorted(os.listdir(out)),
+                             ["sof-ctl", "speaker_acme_laptop_1_ucm2.tar.gz"])
+            self.assertTrue(all(f.startswith(os.path.join(out, "sof-ctl")) for f in files))
+            with tarfile.open(tar_path) as tar:
+                if hasattr(tarfile, "data_filter"):
+                    tar.extractall(root, filter="data")
+                else:
+                    # Python before the extraction filter backport, the
+                    # archive is the one generated above
+                    tar.extractall(root)
+            conf = os.path.join(root, "product_configs", "ACME", "LAPTOP-1.conf")
+            with open(conf, encoding="utf-8") as fh:
+                text = fh.read()
+            # The blob paths of the config resolve in the extracted tree
+            for ext in ("iir", "fir"):
+                path = os.path.join(root, "ipc4", f"eq_{ext}", f"speaker_acme_laptop_1_{ext}.bin")
+                self.assertTrue(os.path.isfile(path))
+                self.assertIn(f'"{path}"', text)
+            self.assertIn("HeadphoneIirBlob", text)
+        # A vendor that would escape the temporary tree writes nothing
+        with tempfile.TemporaryDirectory() as out, tempfile.TemporaryDirectory() as victim:
+            with self.assertRaises(ValueError):
+                generate.write_ucm_tarball(self.res, victim, "LAPTOP-1", "speaker", out,
+                                           installed_conf="x\n")
+            self.assertEqual(os.listdir(victim), [])
+            self.assertEqual(os.listdir(out), [])
+        hint = "\n".join(ucm_conf.tarball_install_hint("/x/a b.tar.gz", "/ucm/blobs/sof"))
+        self.assertIn("sudo tar -xzf '/x/a b.tar.gz' -C /ucm/blobs/sof", hint)
+
     def test_files_written(self):
         for fn in self.res.files:
             self.assertTrue(os.path.isfile(fn), fn)

@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import dataclasses
 import os
+import tarfile
+import tempfile
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Union
+from typing import List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -242,6 +244,58 @@ def write_outputs(res: DesignResult, sys_vendor: str, product_name: str, endpoin
                                                    res.eq, blob_root=blob_root),
                        endpoint=endpoint)
     return files
+
+
+def _root_owned(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    """Tar member owned by root, 644 files and 755 directories, so that the
+    files extracted with sudo into the UCM2 tree get the usual ownership."""
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    info.mode = 0o755 if info.isdir() else 0o644
+    return info
+
+
+def ucm_tarball_name(sys_vendor: str, product_name: str, endpoint: str) -> str:
+    """File name of the UCM2 tarball of an endpoint EQ."""
+    return f"{blob_base_name(sys_vendor, product_name, endpoint)}_ucm2.tar.gz"
+
+
+def write_ucm_tarball(res: DesignResult, sys_vendor: str, product_name: str, endpoint: str,
+                      out_dir: str, blob_root: str = UCM_BLOB_ROOT,
+                      installed_conf: str = "") -> Tuple[str, List[str]]:
+    """Write the blobs and the product configuration of a design as a
+    tar.gz file into ``out_dir``, to be extracted into the UCM2 blob root::
+
+        sudo tar -xzf <file> -C /usr/share/alsa/ucm2/blobs/sof
+
+    The UCM2 tree is created in a temporary directory, the members are
+    relative to the blob root: ``ipc4/eq_iir/``, ``ipc4/eq_fir/`` and
+    ``product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf``. Extracting
+    replaces an installed product configuration, so ``installed_conf``,
+    the installed file read from the target, is merged with the EQ section
+    of ``endpoint`` and the EQs of the other endpoints are kept. The
+    sof-ctl text blobs are written to ``out_dir``/sof-ctl.
+
+    Returns the tarball path and the other written paths.
+    """
+    # Before any file is written, the names become paths in the tree
+    validate_dmi_field("sys_vendor", sys_vendor)
+    validate_dmi_field("product_name", product_name)
+    validate_endpoint(endpoint)
+    with tempfile.TemporaryDirectory(prefix="sof-eq-ucm2-") as tree:
+        conf = os.path.join(tree, "product_configs", sys_vendor, f"{product_name}.conf")
+        if installed_conf.strip():
+            os.makedirs(os.path.dirname(conf), exist_ok=True)
+            with open(conf, "w", encoding="utf-8") as fh:
+                fh.write(installed_conf)
+        files = write_outputs(res, sys_vendor, product_name, endpoint, tree,
+                              ctl_dir=os.path.join(out_dir, "sof-ctl"), blob_root=blob_root)
+        os.makedirs(out_dir, exist_ok=True)
+        tar_path = os.path.join(out_dir, ucm_tarball_name(sys_vendor, product_name, endpoint))
+        with tarfile.open(tar_path, "w:gz") as tar:
+            for top in ("ipc4", "product_configs"):
+                tar.add(os.path.join(tree, top), arcname=top, filter=_root_owned)
+    return tar_path, [f for f in files if not f.startswith(tree)]
 
 
 def clip_summary(clip: ClipResult) -> str:
