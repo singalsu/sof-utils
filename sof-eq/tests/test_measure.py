@@ -363,6 +363,35 @@ class FakeTarget(Target):
         return subprocess.CompletedProcess(cmd, rc, out.encode(), b"")
 
 
+class TestTarget(unittest.TestCase):
+    def test_read_file_if_exists(self):
+        import tempfile
+        from sof_eq.target import TargetError
+        t = Target()
+        with tempfile.TemporaryDirectory() as d:
+            fn = os.path.join(d, "a b.conf")
+            self.assertEqual(t.read_file_if_exists(fn), "")
+            with open(fn, "w", encoding="utf-8") as fh:
+                fh.write("x\n")
+            self.assertEqual(t.read_file_if_exists(fn), "x\n")
+            # Exists but cannot be read
+            with self.assertRaises(TargetError):
+                t.read_file_if_exists(d)
+            # In a directory that cannot be searched: not taken as missing
+            if os.geteuid() != 0:
+                os.chmod(d, 0)
+                try:
+                    with self.assertRaises(TargetError):
+                        t.read_file_if_exists(fn)
+                finally:
+                    os.chmod(d, 0o700)
+            # An SSH failure that mentions a missing file is still an error
+            with mock.patch.object(Target, "run", return_value=subprocess.CompletedProcess(
+                    [], 255, b"", b"Warning: Identity file k: No such file or directory")):
+                with self.assertRaises(TargetError):
+                    Target("dut").read_file_if_exists(fn)
+
+
 class TestPrep(unittest.TestCase):
     def test_prep_speaker_and_mic_cards_once(self):
         with mock.patch.object(prep, "prep_passthrough") as pp:

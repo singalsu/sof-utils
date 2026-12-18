@@ -176,6 +176,19 @@ def write_product_conf(path: str, text: str, endpoint: Optional[str] = None) -> 
         fh.write(text)
 
 
+def tarball_install_hint(tar_path: str, blob_root: str) -> List[str]:
+    """Return the lines that tell how to install a tarball of
+    :func:`sof_eq.generate.write_ucm_tarball` into the UCM2 ``blob_root``."""
+    q = shlex.quote
+    return [
+        f"To install, extract {os.path.basename(tar_path)} into {blob_root}/:",
+        f"    sudo mkdir -p {q(blob_root)}",
+        f"    sudo tar -xzf {q(tar_path)} -C {q(blob_root)}",
+        "The product config in it is merged with the one installed on the target",
+        "at the export, extract it on that target.",
+    ]
+
+
 def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: str,
                  endpoint: str) -> List[str]:
     """Return the lines that tell how to install an export from ``out_root``

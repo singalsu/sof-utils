@@ -70,7 +70,7 @@ same as with the Octave tools.
 - **GTK4 user interface** (`sof-eq gui`) in the sof-ucm style: target
   selection (local or SSH), device detection, measurement, the
   measurements to average, design options, plots with a hover readout,
-  the design summary and export. The designed EQ can be written to the
+  the design summary and the export of a UCM2 tarball. The designed EQ can be written to the
   speaker card for listening and switched back to pass-through, and the
   playback DRC switched on and off.
 
@@ -128,6 +128,19 @@ sudo mkdir -p '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>'
 sudo cp -r ucm2_blobs_sof/ipc4 /usr/share/alsa/ucm2/blobs/sof/
 sudo cp -n 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf' \
     '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf'
+```
+
+**Export UCM** in the user interface writes into the chosen folder a
+tarball `<endpoint>_<vendor>_<product>_ucm2.tar.gz` with the blobs and
+the product config relative to the `blobs/sof/` directory, the sof-ctl
+text blobs and the plots. The UCM2 tree is built in a temporary
+directory, and the product config installed on the target, if any, is
+merged into it, so extracting the tarball on that target keeps the EQs
+of the other endpoints:
+
+```
+sudo mkdir -p /usr/share/alsa/ucm2/blobs/sof
+sudo tar -xzf speaker_<vendor>_<product>_ucm2.tar.gz -C /usr/share/alsa/ucm2/blobs/sof
 ```
 
 Notes for the measurement:

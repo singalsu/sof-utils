@@ -74,13 +74,40 @@ class TestGui(unittest.TestCase):
         self.assertTrue(rows)
         for row in rows:
             self.assertLessEqual(len(row), 40, row)
-        with tempfile.TemporaryDirectory() as d:
+        import tarfile
+        from sof_eq.target import Target, TargetError
+        installed = ('# sof-eq headphone EQ begin\n'
+                     'Define.PostMixerAnalogPlaybackHeadphoneIirBlob "hp.bin"\n'
+                     '# sof-eq headphone EQ end\n')
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(Target, "read_file_if_exists", return_value=installed) as rf:
             self.win._export_to(d, "ACME", "LAPTOP-1", "speaker",
                                 "speaker_acme_laptop_1")
             self.assertTrue(self._wait(lambda: not self.win.busy))
-            conf = os.path.join(d, "product_configs", "ACME", "LAPTOP-1.conf")
-            self.assertTrue(os.path.isfile(conf))
+            self.assertTrue(rf.call_args[0][0].endswith("/product_configs/ACME/LAPTOP-1.conf"))
+            # Only the tarball, the sof-ctl blobs and the plots, no UCM2 tree
+            self.assertEqual(sorted(os.listdir(d)),
+                             ["plots", "sof-ctl", "speaker_acme_laptop_1_ucm2.tar.gz"])
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
+            with tarfile.open(os.path.join(d, "speaker_acme_laptop_1_ucm2.tar.gz")) as tar:
+                names = tar.getnames()
+                conf = tar.extractfile("product_configs/ACME/LAPTOP-1.conf").read().decode()
+                owners = {(m.uid, m.gid) for m in tar.getmembers()}
+        self.assertIn("ipc4/eq_iir/speaker_acme_laptop_1_iir.bin", names)
+        self.assertIn("ipc4/eq_fir/speaker_acme_laptop_1_fir.bin", names)
+        self.assertFalse(any(n.startswith(("/", "..")) for n in names))
+        self.assertEqual(owners, {(0, 0)})
+        # The installed headphone EQ is kept in the merged product config
+        self.assertIn("HeadphoneIirBlob", conf)
+        self.assertIn("speaker_acme_laptop_1_iir.bin", conf)
+        # A failed read of the installed config is not taken as a missing
+        # file, nothing is exported
+        with tempfile.TemporaryDirectory() as d, \
+                mock.patch.object(Target, "read_file_if_exists",
+                                  side_effect=TargetError("ssh: connect failed")):
+            self.win._export_to(d, "ACME", "LAPTOP-1", "speaker", "speaker_acme_laptop_1")
+            self.assertTrue(self._wait(lambda: not self.win.busy))
+            self.assertEqual(os.listdir(d), [])
         # A changed design option is not exported with the old design
         self.win.nbq_spin.set_value(self.win.nbq_spin.get_value() + 1)
         self.assertFalse(self.win._design_is_current())
