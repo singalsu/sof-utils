@@ -62,6 +62,8 @@ set(CONFIG_H_PATH ${GENERATED_DIRECTORY}/include/autoconfig.h CACHE
 	PATH "Path to kconfig's .h output file" FORCE)
 set(VERSION_H_PATH ${GENERATED_DIRECTORY}/include/sof_versions.h)
 
+set(TESTBENCH_KCONFIG "${CMAKE_CURRENT_LIST_DIR}/Kconfig")
+
 # Use sof-utils's local library_defconfig by default
 if(NOT INIT_CONFIG_found)
 	if(TESTBENCH_XTENSA_SIM)
@@ -71,22 +73,60 @@ if(NOT INIT_CONFIG_found)
 		string(REGEX REPLACE "CONFIG_(MP_MAX_NUM_CPUS|CORE_COUNT)=[0-9]+" "CONFIG_\\1=1"
 		       xt_defconfig "${xt_defconfig}")
 		file(WRITE "${PROJECT_BINARY_DIR}/library_xt_defconfig" "${xt_defconfig}")
-		# kconfig.cmake looks the file up relative to this directory
-		file(RELATIVE_PATH xt_defconfig_rel "${CMAKE_CURRENT_SOURCE_DIR}"
-		     "${PROJECT_BINARY_DIR}/library_xt_defconfig")
-		set(INIT_CONFIG "${xt_defconfig_rel}" CACHE STRING "Initial .config file" FORCE)
+		set(INIT_CONFIG_found "${PROJECT_BINARY_DIR}/library_xt_defconfig" CACHE FILEPATH
+		    "active .config" FORCE)
 	else()
-		set(INIT_CONFIG "../arch/host/configs/library_defconfig" CACHE STRING
-		    "Initial .config file" FORCE)
+		set(INIT_CONFIG_found "${SOF_UTILS_TESTBENCH_DIR}/arch/host/configs/library_defconfig"
+		    CACHE FILEPATH "active .config" FORCE)
 	endif()
 endif()
 
 include("${SOF_SRC_DIR}/scripts/cmake/version.cmake")
-include("${SOF_SRC_DIR}/scripts/cmake/kconfig.cmake")
+
+message(STATUS
+	"(Re-)generating ${DOT_CONFIG_PATH}\n"
+	"   and ${CONFIG_H_PATH}\n"
+	"   from ${INIT_CONFIG_found}"
+)
+execute_process(
+	COMMAND ${CMAKE_COMMAND} -E env
+		KCONFIG_CONFIG=${INIT_CONFIG_found}
+		srctree=${SOF_SRC_DIR}
+		CC_VERSION_TEXT=${CC_VERSION_TEXT}
+		ARCH=${ARCH}
+		${PYTHON3} ${SOF_SRC_DIR}/scripts/kconfig/genconfig.py
+		--config-out=${DOT_CONFIG_PATH}
+		--header-path ${CONFIG_H_PATH}
+		${TESTBENCH_KCONFIG}
+	WORKING_DIRECTORY ${GENERATED_DIRECTORY}
+	RESULT_VARIABLE _genret
+)
+if(_genret)
+	message(FATAL_ERROR "genconfig.py from ${INIT_CONFIG_found} to ${DOT_CONFIG_PATH} failed")
+endif()
+set(INIT_CONFIG_found ${DOT_CONFIG_PATH} CACHE FILEPATH "active .config" FORCE)
+
 read_kconfig_config(${DOT_CONFIG_PATH})
 
+add_custom_command(
+	OUTPUT ${CONFIG_H_PATH}
+	COMMAND ${CMAKE_COMMAND} -E env
+		srctree=${SOF_SRC_DIR}
+		CC_VERSION_TEXT=${CC_VERSION_TEXT}
+		ARCH=${ARCH}
+		${PYTHON3} ${SOF_SRC_DIR}/scripts/kconfig/genconfig.py
+		--header-path ${CONFIG_H_PATH}
+		${TESTBENCH_KCONFIG}
+	DEPENDS ${DOT_CONFIG_PATH} ${TESTBENCH_KCONFIG}
+	WORKING_DIRECTORY ${GENERATED_DIRECTORY}
+	COMMENT "Generating ${CONFIG_H_PATH}"
+	VERBATIM
+	USES_TERMINAL
+)
+add_custom_target(genconfig DEPENDS ${CONFIG_H_PATH})
+
 set_property(DIRECTORY APPEND
-	PROPERTY CMAKE_CONFIGURE_DEPENDS ${DOT_CONFIG_PATH})
+	PROPERTY CMAKE_CONFIGURE_DEPENDS ${DOT_CONFIG_PATH} ${TESTBENCH_KCONFIG})
 
 add_dependencies(sof_public_headers genconfig check_version_h)
 target_include_directories(sof_public_headers INTERFACE ${GENERATED_DIRECTORY}/include)

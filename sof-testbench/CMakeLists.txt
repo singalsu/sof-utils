@@ -5,8 +5,13 @@ cmake_minimum_required(VERSION 3.19)
 project(SOF_TESTBENCH C ASM)
 
 option(TESTBENCH_XTENSA_SIM "Build single-threaded testbench for Xtensa simulator" OFF)
+option(ENABLE_SANITIZERS "Build testbench with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 if(CMAKE_C_COMPILER MATCHES "xt-|xtensa-" OR DEFINED ENV{XTENSA_CORE})
 	set(TESTBENCH_XTENSA_SIM ON CACHE BOOL "Build single-threaded testbench for Xtensa simulator" FORCE)
+endif()
+if(ENABLE_SANITIZERS AND NOT TESTBENCH_XTENSA_SIM)
+	add_compile_options(-fsanitize=address,undefined -fno-omit-frame-pointer -O1 -g)
+	add_link_options(-fsanitize=address,undefined)
 endif()
 
 # Locate SOF firmware source tree (${SOF_SRC_DIR}) via:
@@ -190,4 +195,5 @@ if(NOT TESTBENCH_XTENSA_SIM)
 				 ${CMAKE_CURRENT_SOURCE_DIR}/api/check_api_copies.py
 				 --sof ${SOF_SRC_DIR})
 	endif()
+	add_subdirectory(tests)
 endif()

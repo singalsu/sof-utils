@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: BSD-3-Clause
+
+mainmenu "SOF Testbench $(PROJECTVERSION) Configuration"
+
+comment "Compiler: $(CC_VERSION_TEXT)"
+
+config PIPELINE_2_0
+	bool "Enable pipeline 2.0 hybrid buffers"
+	default y
+
+config ZEPHYR_DP_SCHEDULER
+	bool "Enable Data Processing (DP) scheduler"
+	depends on PIPELINE_2_0
+	default y
+
+config ZEPHYR_DP_SCHEDULER_MIN_STACK_SIZE
+	int "Minimum stack size for DP processing thread"
+	default 512
+
+config MP_MAX_NUM_CPUS
+	int "Maximum number of simulated DSP cores"
+	default 8
+
+source "$(srctree)/Kconfig.sof"

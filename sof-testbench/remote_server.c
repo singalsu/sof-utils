@@ -1776,7 +1776,6 @@ static size_t format_remote_test_summary(struct testbench_prm *tp, long long del
 					 int heap_records_count, char *out_buf,
 					 size_t off, size_t out_cap)
 {
-	long long file_cycles = 0;
 	int n_in = 0, n_out = 0, frames_out;
 	int i;
 	uint32_t u;
@@ -1786,13 +1785,11 @@ static size_t format_remote_test_summary(struct testbench_prm *tp, long long del
 		if (tp->fr[i].id < 0 || !tp->fr[i].state)
 			continue;
 		n_in += tp->fr[i].state->n;
-		file_cycles += tp->fr[i].state->cycles_count;
 	}
 	for (i = 0; i < tp->output_file_num; i++) {
 		if (tp->fw[i].id < 0 || !tp->fw[i].state)
 			continue;
 		n_out += tp->fw[i].state->n;
-		file_cycles += tp->fw[i].state->cycles_count;
 	}
 
 	off += snprintf(out_buf + off, out_cap - off,

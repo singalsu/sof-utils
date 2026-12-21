@@ -115,6 +115,8 @@ NAME_FILTER=""
 LIST_ONLY=0
 VERBOSE=0
 SINGLE_SESSION=1
+USE_VALGRIND=0
+VALGRIND_OPTS="${VALGRIND_OPTS:---leak-check=yes --error-exitcode=1}"
 SAVE_DIR=""
 COMPARE_DIR=""
 
@@ -127,6 +129,7 @@ Options:
   --filter <regex>        Run only tests whose name matches <regex>
   --single-session        Run all tests in 1 persistent sof-testbench4 -I session (default)
   --per-process           Spawn a fresh sof-testbench4 process per test
+  --valgrind              Run each test under valgrind (implies --per-process)
   --list                  List all registered test cases and exit
   --save <dir>            Copy the output files of the tests to <dir>
   --compare <dir>         Fail tests whose output differs from the files in <dir>
@@ -151,6 +154,11 @@ while [[ $# -gt 0 ]]; do
 			shift
 			;;
 		--per-process)
+			SINGLE_SESSION=0
+			shift
+			;;
+		--valgrind)
+			USE_VALGRIND=1
 			SINGLE_SESSION=0
 			shift
 			;;
@@ -343,7 +351,12 @@ run_tb_case() {
 			fi
 		fi
 	else
-		"${TB_BIN}" -t "${tplg}" -p "${pipelines}" -i "${in_arg}" -o "${out_arg}" "${extra_args[@]}" >"${log_file}" 2>&1 || rc=$?
+		local -a runner=()
+		if [[ "${USE_VALGRIND}" -eq 1 ]]; then
+			# shellcheck disable=SC2206
+			runner=(valgrind ${VALGRIND_OPTS})
+		fi
+		"${runner[@]}" "${TB_BIN}" -t "${tplg}" -p "${pipelines}" -i "${in_arg}" -o "${out_arg}" "${extra_args[@]}" >"${log_file}" 2>&1 || rc=$?
 	fi
 
 	if [[ -z "${fail_reason}" ]]; then
@@ -779,10 +792,16 @@ run_tb_case 1 "mod_micsel_multich32_4ch_to_2ch" "Multi-Ch Mic Selector (4ch->2ch
 	2 "${WORK_DIR}/in_48k_4ch_s32.raw" 2 "Heap usage for module micsel" \
 	-r 48000 -R 48000 -c 4 -n 2 -b S32_LE
 
-run_tb_case 1 "mod_google_ctc_audio_processing" "Google CTC Audio Processing + Gain + Mix" \
-	"${DEV_TPLG}/sof-mtl-rt1019-rt5682-ctc.tplg" "3,4" \
-	1 "${WORK_DIR}/in_48k_2ch_s32.raw" 1 "Heap usage for module ctc.4.1" \
-	-r 48000 -R 48000 -c 2 -n 2 -b S32_LE
+_tb_autoconfig="$(dirname "${TB_BIN}")/sof_lib/generated/include/autoconfig.h"
+if [[ ! -f "${_tb_autoconfig}" ]] || grep -q "^#define CONFIG_COMP_GOOGLE_CTC_AUDIO_PROCESSING " "${_tb_autoconfig}"; then
+	run_tb_case 1 "mod_google_ctc_audio_processing" "Google CTC Audio Processing + Gain + Mix" \
+		"${DEV_TPLG}/sof-mtl-rt1019-rt5682-ctc.tplg" "3,4" \
+		1 "${WORK_DIR}/in_48k_2ch_s32.raw" 1 "Heap usage for module ctc.4.1" \
+		-r 48000 -R 48000 -c 2 -n 2 -b S32_LE
+else
+	printf "  [SKIP] [T1] %-36s | %-44s\n" \
+		"mod_google_ctc_audio_processing" "CONFIG_COMP_GOOGLE_CTC_AUDIO_PROCESSING disabled"
+fi
 
 # ------------------------------------------------------------------------------
 # TIER 2: Simple to Complex Multi-Pipeline DAG Topologies

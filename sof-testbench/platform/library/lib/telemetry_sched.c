@@ -1063,15 +1063,16 @@ static void capture_circular_samples(const void *base_addr, size_t buf_size,
 					      ((uint32_t)buf[off + 2] << 16) |
 					      ((uint32_t)buf[off + 3] << 24));
 			if (frame_fmt == SOF_IPC_FRAME_S24_4LE) {
-				v = (v << 8) >> 8;
+				v = (int32_t)((uint32_t)v << 8) >> 8;
 				s = (int16_t)(v >> 8);
 			} else {
 				s = (int16_t)(v >> 16);
 			}
 		} else if (bps == 3 && off + 3 <= buf_size) {
-			int32_t v = (int32_t)buf[off] |
-				    ((int32_t)buf[off + 1] << 8) |
-				    ((int32_t)(int8_t)buf[off + 2] << 16);
+			uint32_t u = (uint32_t)buf[off] |
+				     ((uint32_t)buf[off + 1] << 8) |
+				     ((uint32_t)buf[off + 2] << 16);
+			int32_t v = (int32_t)(u << 8) >> 8;
 			s = (int16_t)(v >> 8);
 		}
 
