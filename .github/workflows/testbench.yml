@@ -1,0 +1,208 @@
+---
+# SPDX-License-Identifier: BSD-3-Clause
+#
+# Build and test sof-testbench4, sof-tb-ctl, and sof-tplg-parser against SOF
+# and sof-topologies across GCC, Clang, ASan+UBSan, Valgrind, Python DSP, and
+# Octave chirp suites.
+
+name: Testbench CI
+
+# yamllint disable-line rule:truthy
+on:
+  push:
+    branches:
+      - 'main'
+  pull_request:
+    branches:
+      - 'main'
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: "${{ github.workflow }}-${{ github.event_name }}-\
+          ${{ github.event_name == 'pull_request' && github.ref || github.run_id }}"
+  cancel-in-progress: true
+
+jobs:
+  testbench:
+    name: SOF Testbench (GCC, Clang, ASan+UBSan, Valgrind, DSP)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout sof-utils
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: sof-utils
+          persist-credentials: false
+
+      - name: Checkout SOF repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: thesofproject/sof
+          ref: main
+          path: sof
+          persist-credentials: false
+
+      - name: Checkout sof-topologies repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          repository: thesofproject/sof-topologies
+          ref: main
+          path: sof-topologies
+          persist-credentials: false
+
+      - name: Install build, test, DSP, and sanitizer dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            alsa-utils \
+            autoconf \
+            automake \
+            build-essential \
+            clang \
+            cmake \
+            fakeroot \
+            gettext \
+            gir1.2-gtk-4.0 \
+            gir1.2-pango-1.0 \
+            libasound2-dev \
+            libtool \
+            m4 \
+            ninja-build \
+            octave \
+            octave-signal \
+            pkg-config \
+            python3 \
+            python3-gi \
+            python3-gi-cairo \
+            python3-numpy \
+            python3-scipy \
+            rpm \
+            rsync \
+            valgrind \
+            wget \
+            xvfb
+
+      - name: Install autoconf 2.72
+        run: |
+          cd "${GITHUB_WORKSPACE}"
+          wget -q https://ftp.gnu.org/gnu/autoconf/autoconf-2.72.tar.gz
+          tar xf autoconf-2.72.tar.gz
+          cd autoconf-2.72
+          ./configure --prefix=/usr/local
+          make -j"$(nproc)"
+          sudo make install
+          hash -r
+          autoconf --version | head -n1
+
+      - name: Build ALSA lib and utils (alsatplg)
+        run: |
+          SOF_WORKSPACE="${GITHUB_WORKSPACE}" \
+            ./sof-topologies/scripts/build-alsa-tools.sh
+
+      - name: Build topology2 binaries
+        env:
+          SOF_WORKSPACE: ${{ github.workspace }}
+        run: |
+          ./sof-topologies/scripts/build-topology.sh -2
+
+      - name: Build sof-testbench (GCC) and run full CTest suite
+        env:
+          TPLG_DIR: ${{ github.workspace }}/sof-topologies/build/topology2
+          SOF_TOPOLOGIES_DIR: ${{ github.workspace }}/sof-topologies
+          SOF_SRC_DIR: ${{ github.workspace }}/sof
+          REQUIRE_TOPOLOGIES: "1"
+          REQUIRE_VALGRIND: "1"
+          VALGRIND: "true"
+        run: |
+          cmake -G Ninja -S sof-utils/sof-testbench -B build-tb-gcc \
+            -DCMAKE_C_COMPILER=gcc \
+            -DSOF_SRC_DIR="${SOF_SRC_DIR}"
+          cmake --build build-tb-gcc -j"$(nproc)"
+          ctest --test-dir build-tb-gcc --output-on-failure -V
+
+      - name: Run Valgrind leak check on representative multi-tier cases
+        env:
+          TPLG_DIR: ${{ github.workspace }}/sof-topologies/build/topology2
+          SOF_SRC_DIR: ${{ github.workspace }}/sof
+          TB_BIN: ${{ github.workspace }}/build-tb-gcc/sof-testbench4
+          TB_CTL_BIN: ${{ github.workspace }}/build-tb-gcc/sof-tb-ctl
+          TB_FILTER: >-
+            ^(mod_gain32|mod_eqiir32|mod_src32_pb_44k1_to_48k|mod_dcblock32|
+            dag_fanout_1to2_crossover|lldp_phase_vocoder_pb_single_dp|
+            mcore_lldp_mtl_3core_0_1_2)$
+        run: |
+          ./sof-utils/sof-testbench/run_test_suite.sh \
+            --per-process --valgrind \
+            --filter "$(echo "${TB_FILTER}" | tr -d '[:space:]')"
+
+      - name: Build sof-testbench with ASan + UBSan and run tests
+        env:
+          TPLG_DIR: ${{ github.workspace }}/sof-topologies/build/topology2
+          SOF_SRC_DIR: ${{ github.workspace }}/sof
+          REQUIRE_TOPOLOGIES: "1"
+          TB_FILTER: >-
+            ^(mod_gain32|mod_eqiir32|mod_src32_pb_44k1_to_48k|mod_dcblock32|
+            dag_fanout_1to2_crossover|lldp_phase_vocoder_pb_single_dp|
+            mcore_lldp_mtl_3core_0_1_2|ctrl_script_hda_generic)$
+        run: |
+          cmake -G Ninja -S sof-utils/sof-testbench -B build-tb-asan \
+            -DCMAKE_C_COMPILER=gcc \
+            -DSOF_SRC_DIR="${SOF_SRC_DIR}" \
+            -DENABLE_SANITIZERS=ON
+          cmake --build build-tb-asan -j"$(nproc)"
+          ctest --test-dir build-tb-asan \
+            -R "testbench_tplg_parser|testbench_cli_and_errors|testbench_dsp_audio" \
+            --output-on-failure
+          TB_BIN="${GITHUB_WORKSPACE}/build-tb-asan/sof-testbench4" \
+          TB_CTL_BIN="${GITHUB_WORKSPACE}/build-tb-asan/sof-tb-ctl" \
+          ./sof-utils/sof-testbench/run_test_suite.sh --per-process \
+            --filter "$(echo "${TB_FILTER}" | tr -d '[:space:]')"
+
+      - name: Build sof-testbench with Clang and run unit/DSP tests
+        env:
+          TPLG_DIR: ${{ github.workspace }}/sof-topologies/build/topology2
+          SOF_SRC_DIR: ${{ github.workspace }}/sof
+          REQUIRE_TOPOLOGIES: "1"
+          TB_TESTS_REGEX: >-
+            testbench_tplg_parser|testbench_cli_and_errors|
+            testbench_dsp_audio|testbench_api_copies
+        run: |
+          cmake -G Ninja -S sof-utils/sof-testbench -B build-tb-clang \
+            -DCMAKE_C_COMPILER=clang \
+            -DSOF_SRC_DIR="${SOF_SRC_DIR}"
+          cmake --build build-tb-clang -j"$(nproc)"
+          ctest --test-dir build-tb-clang \
+            -R "$(echo "${TB_TESTS_REGEX}" | tr -d '[:space:]')" \
+            --output-on-failure
+
+      - name: Verify WITH_TESTBENCH=1 .deb packaging and install/remove
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+        run: |
+          set -euo pipefail
+          xvfb-run -a make -C sof-utils \
+            WORK_DIR="${GITHUB_WORKSPACE}" \
+            SOF_SRC_DIR="${GITHUB_WORKSPACE}/sof" \
+            WITH_TESTBENCH=1 deb
+          deb_contents="$(dpkg-deb -c sof-utils/dist/sof-utils_*.deb)"
+          grep -q "sof-testbench4" <<<"${deb_contents}"
+          grep -q "sof-tb-ctl" <<<"${deb_contents}"
+          grep -q "libsof_tplg_parser.a" <<<"${deb_contents}"
+          sudo dpkg -i sof-utils/dist/sof-utils_*.deb
+          test -x /usr/bin/sof-testbench4
+          test -x /usr/bin/sof-tb-ctl
+          test -f /usr/lib/libsof_tplg_parser.a
+          help_out="$(/usr/bin/sof-testbench4 -h 2>&1 || true)"
+          grep -q "Usage" <<<"${help_out}"
+          /usr/bin/sof-tb-ctl -h >/dev/null
+          sudo dpkg -r sof-utils
+          test ! -e /usr/bin/sof-testbench4
+          test ! -e /usr/bin/sof-tb-ctl
+          test ! -e /usr/lib/libsof_tplg_parser.a
