@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: BSD-3-Clause */
 
 /*
- * Testbench copy of SOF src/include/sof/audio/module_adapter/module/generic.h (SOF edae121ca): the API the SOF
+ * Testbench copy of SOF src/include/sof/audio/module_adapter/module/generic.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 /*

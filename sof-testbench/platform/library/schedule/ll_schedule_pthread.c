@@ -29,7 +29,6 @@
 
 SOF_DEFINE_REG_UUID(ll_sched_lib);
 
-DECLARE_TR_CTX(ll_tr, SOF_UUID(ll_sched_lib_uuid), LOG_LEVEL_INFO);
 
 struct ll_core_worker {
 	int core_id;
@@ -226,10 +225,10 @@ static int schedule_ll_task(void *data, struct task *task, uint64_t start,
 		}
 		worker->host_cpu = host_pin_thread_to_dsp_core(worker->thread_id, core);
 		worker->thread_created = true;
-		tr_info(&ll_tr, "LL worker thread created for DSP core %d (host CPU %d)",
+		LOG_INF("LL worker thread created for DSP core %d (host CPU %d)",
 			core, worker->host_cpu);
 	} else if (list_is_empty(&worker->sched_list)) {
-		tr_info(&ll_tr, "LL worker thread created for DSP core %d (host CPU %d)",
+		LOG_INF("LL worker thread created for DSP core %d (host CPU %d)",
 			core, worker->host_cpu);
 	}
 
@@ -332,7 +331,7 @@ int scheduler_init_ll(struct ll_schedule_domain *domain)
 {
 	int c;
 
-	tr_info(&ll_tr, "ll_scheduler_init()");
+	LOG_INF("ll_scheduler_init()");
 
 	pthread_mutex_init(&ll_sched_lock, NULL);
 	pthread_cond_init(&ll_tick_done_cond, NULL);

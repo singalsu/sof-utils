@@ -8,7 +8,7 @@
 //         Ranjani Sridharan <ranjani.sridharan@linux.intel.com>
 
 #include <stdint.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 
 /* enable trace by default in testbench */
 int host_trace_level = LOG_LEVEL_ERROR;

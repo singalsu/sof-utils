@@ -18,7 +18,6 @@
 #include <sof/audio/sink_source_utils.h>
 #include <sof/lib/uuid.h>
 #include <sof/list.h>
-#include <sof/trace/trace.h>
 #include <ipc4/base-config.h>
 #include <zephyr/logging/log.h>
 #if defined(SOF_HOST_TELEMETRY)
@@ -34,7 +33,6 @@ LOG_MODULE_REGISTER(component, CONFIG_SOF_LOG_LEVEL);
 
 SOF_DEFINE_REG_UUID(component);
 
-DECLARE_TR_CTX(comp_tr, SOF_UUID(component_uuid), LOG_LEVEL_INFO);
 
 static struct comp_driver_list drivers;
 
@@ -93,7 +91,7 @@ int comp_set_state(struct comp_dev *dev, int cmd)
 	}
 
 	if (!valid) {
-		comp_err(dev, "wrong state %u for command %d", dev->state, cmd);
+		LOG_ERR_COMP(dev, "wrong state %u for command %d", dev->state, cmd);
 		return -EINVAL;
 	}
 

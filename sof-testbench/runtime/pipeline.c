@@ -27,7 +27,6 @@
 #include <sof/schedule/dp_schedule.h>
 #include <sof/schedule/ll_schedule.h>
 #include <sof/schedule/schedule.h>
-#include <sof/trace/trace.h>
 #include <rtos/interrupt.h>
 #include <rtos/task.h>
 #include <ipc4/base-config.h>
@@ -48,7 +47,6 @@ SOF_DEFINE_REG_UUID(pipe_task);
 SOF_DEFINE_REG_UUID(pipe_trigger_task);
 SOF_DEFINE_REG_UUID(dp_task);
 
-DECLARE_TR_CTX(pipe_tr, SOF_UUID(pipe_uuid), LOG_LEVEL_INFO);
 
 /* the pipeline whose delayed trigger blocks the other trigger tasks of a core */
 static struct pipeline *delayed_trigger_owner[CONFIG_CORE_COUNT];
@@ -252,7 +250,7 @@ static int pipeline_comp_reset(struct comp_dev *current, struct comp_buffer *cal
 
 	if (current->state == COMP_STATE_ACTIVE &&
 	    comp_trigger(current, COMP_TRIGGER_STOP))
-		pipe_err(current->pipeline, "failed to stop component %#x",
+		LOG_ERR_PIPE(current->pipeline, "failed to stop component %#x",
 			 dev_comp_id(current));
 
 	err = comp_reset(current);
@@ -836,7 +834,7 @@ static enum task_state pipeline_copy_task(void *arg)
 		return SOF_TASK_STATE_COMPLETED;
 
 	if (pipeline_copy(p) < 0 && pipeline_xrun_recover(p) < 0) {
-		pipe_err(p, "xrun recovery failed, pipeline stopped");
+		LOG_ERR_PIPE(p, "xrun recovery failed, pipeline stopped");
 		return SOF_TASK_STATE_COMPLETED;
 	}
 

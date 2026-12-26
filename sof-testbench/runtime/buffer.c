@@ -27,7 +27,6 @@
 #include <sof/audio/source_api.h>
 #include <sof/lib/uuid.h>
 #include <sof/list.h>
-#include <sof/trace/trace.h>
 #include <zephyr/logging/log.h>
 
 #include <errno.h>
@@ -39,7 +38,6 @@ LOG_MODULE_REGISTER(buffer, CONFIG_SOF_LOG_LEVEL);
 
 SOF_DEFINE_REG_UUID(buffer);
 
-DECLARE_TR_CTX(buffer_tr, SOF_UUID(buffer_uuid), LOG_LEVEL_INFO);
 
 /*
  * The buffers shared between the core threads take one lock, recursive for

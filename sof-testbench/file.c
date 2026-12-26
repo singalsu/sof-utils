@@ -31,7 +31,6 @@
 #include "copier/copier.h"
 
 SOF_DEFINE_REG_UUID(file);
-DECLARE_TR_CTX(file_tr, SOF_UUID(file_uuid), LOG_LEVEL_INFO);
 LOG_MODULE_REGISTER(file, CONFIG_SOF_LOG_LEVEL);
 
 /*

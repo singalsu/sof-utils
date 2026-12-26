@@ -7,7 +7,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/ipc/common.h (SOF 193e06469): the API the SOF
+ * Testbench copy of SOF src/include/sof/ipc/common.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -19,8 +19,8 @@
 #include <sof/list.h>
 #include <rtos/task.h>
 #include <rtos/sof.h>
-#include <rtos/spinlock.h>
-#include <user/trace.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/logging/log.h>
 #include <ipc/header.h>
 #include <ipc/stream.h>
 #include <sof/ipc/ipc_reply.h>
@@ -40,13 +40,10 @@ struct ipc4_message_request;
 #define IPC_TAIL_IS_SIZE_INVALID(object)					\
 	((object).comp.hdr.size + (object).comp.ext_data_length < sizeof(object))
 
-/* ipc trace context, used by multiple units */
-extern struct tr_ctx ipc_tr;
-
 /* convenience error trace for mismatched internal structures */
 #define IPC_SIZE_ERROR_TRACE(ctx, object)		\
-	tr_err(ctx, "ipc: size %d expected %zu",	\
-	       (object).hdr.size, sizeof(object))
+	LOG_ERR("ipc: size %d expected %zu",		\
+		(object).hdr.size, sizeof(object))
 
 /* Returns pipeline source component */
 #define ipc_get_ppl_src_comp(ipc, ppl_id) \

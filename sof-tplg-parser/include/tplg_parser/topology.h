@@ -20,6 +20,7 @@
 #include <ipc/stream.h>
 #include <ipc4/module.h>
 #include <kernel/tokens.h>
+#include <sof/lib/uuid.h>
 #include <sof/list.h>
 #include <volume/peak_volume.h>
 #include <src/src_ipc.h>

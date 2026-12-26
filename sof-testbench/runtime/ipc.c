@@ -25,7 +25,7 @@
 #include <pthread.h>
 #endif
 #include <rtos/alloc.h>
-#include <rtos/spinlock.h>
+#include <zephyr/spinlock.h>
 #include <sof/audio/component_ext.h>
 #include <sof/ipc/common.h>
 #include <sof/ipc/ipc_reply.h>
@@ -33,7 +33,6 @@
 #include <sof/ipc/topology.h>
 #include <sof/lib/uuid.h>
 #include <sof/list.h>
-#include <sof/trace/trace.h>
 #include <ipc/topology.h>
 #include <ipc4/error_status.h>
 #include <ipc4/handler.h>
@@ -55,7 +54,6 @@ LOG_MODULE_REGISTER(ipc, CONFIG_SOF_LOG_LEVEL);
 
 SOF_DEFINE_REG_UUID(ipc);
 
-DECLARE_TR_CTX(ipc_tr, SOF_UUID(ipc_uuid), LOG_LEVEL_INFO);
 
 /*
  * The message queue: the LL tasks of the cores run in parallel threads and can
@@ -166,7 +164,7 @@ void ipc_send_queued_msg(void)
 bool z_impl_send_resource_notif(uint32_t resource_id, uint32_t event_type,
 				uint32_t resource_type, void *data, uint32_t data_size)
 {
-	tr_dbg(&ipc_tr, "resource %#x type %u event %u", resource_id, resource_type,
+	LOG_DBG("resource %#x type %u event %u", resource_id, resource_type,
 	       event_type);
 
 	return true;
@@ -188,7 +186,7 @@ void z_impl_ipc_compound_pre_start(int msg_id)
 void z_impl_ipc_compound_post_start(uint32_t msg_id, int ret, bool delayed)
 {
 	if (ret)
-		tr_err(&ipc_tr, "failed to process msg %u status %d", msg_id, ret);
+		LOG_ERR("failed to process msg %u status %d", msg_id, ret);
 
 	/* no trigger task will reply for this pipeline */
 	if (ret || !delayed)
@@ -209,7 +207,7 @@ void z_impl_ipc_msg_reply(struct sof_ipc_reply *reply)
 	atomic_sub(&tb_msg.delayed_reply, 1);
 
 	if (reply->error < 0) {
-		tr_err(&ipc_tr, "pipeline trigger task failed: %d", reply->error);
+		LOG_ERR("pipeline trigger task failed: %d", reply->error);
 		tb_msg.delayed_error = IPC4_PIPELINE_STATE_NOT_SET;
 	}
 }
@@ -239,7 +237,7 @@ static const struct comp_driver *tb_ipc_get_drv(const void *uuid)
 			return info->drv;
 	}
 
-	tr_err(&ipc_tr, "no driver for UUID %pU", uuid);
+	LOG_ERR("no driver for UUID %pU", uuid);
 	return NULL;
 }
 
@@ -283,7 +281,7 @@ static int tb_ipc4_glb_message(struct ipc4_message_request *in)
 		return tb_graph_set_pipeline_state((struct ipc4_pipeline_set_state *)in,
 						   tb_ipc4_payload());
 	default:
-		tr_err(&ipc_tr, "unsupported global message type %u", (uint32_t)in->primary.r.type);
+		LOG_ERR("unsupported global message type %u", (uint32_t)in->primary.r.type);
 		return IPC4_UNAVAILABLE;
 	}
 }
@@ -332,7 +330,7 @@ void ipc_cmd(struct ipc_cmd_hdr *hdr)
 	uint32_t reply_ext = in.extension.dat;
 	int err;
 
-	tr_info(&ipc_tr, "rx\t: %#x|%#x", in.primary.dat, in.extension.dat);
+	LOG_INF("rx\t: %#x|%#x", in.primary.dat, in.extension.dat);
 
 
 	switch (in.primary.r.msg_tgt) {
@@ -347,7 +345,7 @@ void ipc_cmd(struct ipc_cmd_hdr *hdr)
 		break;
 	}
 	if (err)
-		tr_err(&ipc_tr, "ipc4: %#x|%#x failed with err %d", in.primary.dat,
+		LOG_ERR("ipc4: %#x|%#x failed with err %d", in.primary.dat,
 		       in.extension.dat, err);
 
 	if (in.primary.r.rsp != SOF_IPC4_MESSAGE_DIR_MSG_REQUEST)
@@ -362,6 +360,6 @@ void ipc_cmd(struct ipc_cmd_hdr *hdr)
 	reply.primary.r.status = err;
 	reply.extension.dat = reply_ext;
 
-	tr_dbg(&ipc_tr, "tx-reply\t: %#x|%#x", reply.primary.dat, reply.extension.dat);
+	LOG_DBG("tx-reply\t: %#x|%#x", reply.primary.dat, reply.extension.dat);
 	memcpy(ipc->comp_data, &reply, sizeof(reply));
 }

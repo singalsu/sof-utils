@@ -26,7 +26,6 @@
 #endif
 
 SOF_DEFINE_REG_UUID(testbench);
-DECLARE_TR_CTX(testbench_tr, SOF_UUID(testbench_uuid), LOG_LEVEL_INFO);
 LOG_MODULE_REGISTER(testbench, CONFIG_SOF_LOG_LEVEL);
 
 /* testbench helper functions for pipeline setup and trigger */
@@ -137,10 +136,6 @@ int tb_setup(struct sof *sof, struct testbench_prm *tp)
 		fprintf(stderr, "error: IPC init\n");
 		return -EINVAL;
 	}
-
-	/* Trace */
-	ipc_tr.level = LOG_LEVEL_INFO;
-	ipc_tr.uuid_p = SOF_UUID(testbench_uuid);
 
 	/* init LL scheduler */
 	if (scheduler_init_ll(NULL) < 0) {

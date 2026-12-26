@@ -6,7 +6,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/schedule/ll_schedule.h (SOF edae121ca): the API the SOF
+ * Testbench copy of SOF src/include/sof/schedule/ll_schedule.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -23,7 +23,7 @@
 #define __SOF_SCHEDULE_LL_SCHEDULE_H__
 
 #include <rtos/task.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 #include <stdint.h>
 
 struct ll_schedule_domain;
@@ -35,9 +35,6 @@ struct sof_uuid_entry;
 #else
 #define LL_TIMER_PERIOD_US	1000ULL
 #endif
-
-/* ll tracing */
-extern struct tr_ctx ll_tr;
 
 /* the host scheduler has no timer domain, the testbench passes NULL */
 int scheduler_init_ll(struct ll_schedule_domain *domain);

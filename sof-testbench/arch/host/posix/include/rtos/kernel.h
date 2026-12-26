@@ -8,36 +8,12 @@
 #ifndef __POSIX_RTOS_KERNEL_H__
 #define __POSIX_RTOS_KERNEL_H__
 
+#include <zephyr/kernel.h>
 
-#include <stdbool.h>
-#include <stdint.h>
-
-#ifdef __ZEPHYR__
-#error "This file should only be included in host builds."
-#endif
-
-typedef uint32_t k_ticks_t;
-
-typedef struct {
-	k_ticks_t ticks;
-} k_timeout_t;
-
-#define Z_TIMEOUT_TICKS(t) ((k_timeout_t) { .ticks = (t) })
-
-
-
-struct k_thread;
 static inline bool thread_is_userspace(struct k_thread *thread)
 {
 	(void)thread;
 	return false;
 }
-
-
-
-
-struct k_heap {
-	int unused;
-};
 
 #endif /* __POSIX_RTOS_KERNEL_H__ */

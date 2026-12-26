@@ -7,7 +7,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/audio/component.h (SOF edae121ca): the API the SOF
+ * Testbench copy of SOF src/include/sof/audio/component.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -24,7 +24,8 @@
 #include <sof/audio/buffer.h>
 #include <sof/audio/format.h>
 #include <sof/audio/pipeline.h>
-#include <rtos/mutex.h>
+#include <zephyr/kernel.h>
+#include <zephyr/sys/mutex.h>
 #include <rtos/userspace_data.h>
 #include <sof/lib/cold.h>
 #include <sof/lib/uuid.h>
@@ -139,47 +140,38 @@ enum {
 /** \brief Retrieves subid (comp id) from the component device */
 #define trace_comp_get_subid(comp_p) ((comp_p)->ipc_config.id)
 
-/* component device level logging, printed by the host trace of sof/trace/trace.h */
+/* component device level logging */
+
+#define __COMP_FMT "comp:%u %#x "
 
 #define LOG_ERR_COMP(comp_p, fmt, ...) \
-	_log_message(LOG_LEVEL_CRITICAL, NULL, trace_comp_get_id(comp_p), \
-		     trace_comp_get_subid(comp_p), fmt, ##__VA_ARGS__)
+	LOG_ERR(__COMP_FMT fmt, trace_comp_get_id(comp_p), \
+		trace_comp_get_subid(comp_p), ##__VA_ARGS__)
 
 #define LOG_WRN_COMP(comp_p, fmt, ...) \
-	_log_message(LOG_LEVEL_WARNING, NULL, trace_comp_get_id(comp_p), \
-		     trace_comp_get_subid(comp_p), fmt, ##__VA_ARGS__)
+	LOG_WRN(__COMP_FMT fmt, trace_comp_get_id(comp_p), \
+		trace_comp_get_subid(comp_p), ##__VA_ARGS__)
 
 #define LOG_INF_COMP(comp_p, fmt, ...) \
-	_log_message(LOG_LEVEL_INFO, NULL, trace_comp_get_id(comp_p), \
-		     trace_comp_get_subid(comp_p), fmt, ##__VA_ARGS__)
+	LOG_INF(__COMP_FMT fmt, trace_comp_get_id(comp_p), \
+		trace_comp_get_subid(comp_p), ##__VA_ARGS__)
 
 #define LOG_DBG_COMP(comp_p, fmt, ...) \
-	_log_message(LOG_LEVEL_VERBOSE, NULL, trace_comp_get_id(comp_p), \
-		     trace_comp_get_subid(comp_p), fmt, ##__VA_ARGS__)
-
-/* legacy transition aliases, as in SOF */
-#define comp_cl_err(drv_p, __e, ...) tr_err(drv_p, __e, ##__VA_ARGS__)
-#define comp_cl_warn(drv_p, __e, ...) tr_warn(drv_p, __e, ##__VA_ARGS__)
-#define comp_cl_info(drv_p, __e, ...) tr_info(drv_p, __e, ##__VA_ARGS__)
-#define comp_cl_dbg(drv_p, __e, ...) tr_dbg(drv_p, __e, ##__VA_ARGS__)
-
-#define comp_err(comp_p, __e, ...) LOG_ERR_COMP(comp_p, __e, ##__VA_ARGS__)
-#define comp_warn(comp_p, __e, ...) LOG_WRN_COMP(comp_p, __e, ##__VA_ARGS__)
-#define comp_info(comp_p, __e, ...) LOG_INF_COMP(comp_p, __e, ##__VA_ARGS__)
-#define comp_dbg(comp_p, __e, ...) LOG_DBG_COMP(comp_p, __e, ##__VA_ARGS__)
+	LOG_DBG(__COMP_FMT fmt, trace_comp_get_id(comp_p), \
+		trace_comp_get_subid(comp_p), ##__VA_ARGS__)
 
 #define comp_perf_info(pcd, comp_p)					\
-	comp_info(comp_p, "perf comp_copy peak plat %u cpu %u",		\
-		  (uint32_t)((pcd)->plat_delta_peak),			\
-		  (uint32_t)((pcd)->cpu_delta_peak))
+	LOG_INF_COMP(comp_p, "perf comp_copy peak plat %u cpu %u",	\
+		     (uint32_t)((pcd)->plat_delta_peak),		\
+		     (uint32_t)((pcd)->cpu_delta_peak))
 
 #define comp_perf_avg_info(pcd, comp_p)					\
-	comp_info(comp_p, "perf comp_copy samples %u period %u cpu avg %u peak %u %u",\
-		  (uint32_t)((comp_p)->frames),            \
-		  (uint32_t)((comp_p)->period),			    \
-		  (uint32_t)((pcd)->cpu_delta_sum),			\
-		  (uint32_t)((pcd)->cpu_delta_peak),			\
-		  (uint32_t)((pcd)->peak_mcps_period_cnt))
+	LOG_INF_COMP(comp_p, "perf comp_copy samples %u period %u cpu avg %u peak %u %u",\
+		     (uint32_t)((comp_p)->frames),			\
+		     (uint32_t)((comp_p)->period),			\
+		     (uint32_t)((pcd)->cpu_delta_sum),			\
+		     (uint32_t)((pcd)->cpu_delta_peak),			\
+		     (uint32_t)((pcd)->peak_mcps_period_cnt))
 
 /** @}*/
 
@@ -946,7 +938,7 @@ static inline void comp_underrun(struct comp_dev *dev,
 	int32_t bytes = (int32_t)audio_stream_get_avail_bytes(&source->stream) -
 			copy_bytes;
 
-	comp_err(dev, "comp_underrun(): dev->comp.id = %u, source->avail = %u, copy_bytes = %u",
+	LOG_ERR_COMP(dev, "comp_underrun(): dev->comp.id = %u, source->avail = %u, copy_bytes = %u",
 		 dev_comp_id(dev),
 		 audio_stream_get_avail_bytes(&source->stream),
 		 copy_bytes);
@@ -968,7 +960,7 @@ static inline void comp_overrun(struct comp_dev *dev, struct comp_buffer *sink,
 	int32_t bytes = (int32_t)copy_bytes -
 			audio_stream_get_free_bytes(&sink->stream);
 
-	comp_err(dev, "comp_overrun(): sink->free = %u, copy_bytes = %u",
+	LOG_ERR_COMP(dev, "comp_overrun(): sink->free = %u, copy_bytes = %u",
 		 audio_stream_get_free_bytes(&sink->stream), copy_bytes);
 
 	pipeline_xrun(dev->pipeline, dev, bytes);

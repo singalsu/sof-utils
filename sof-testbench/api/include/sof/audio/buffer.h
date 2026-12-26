@@ -6,7 +6,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/audio/buffer.h (SOF edae121ca): the API the SOF
+ * Testbench copy of SOF src/include/sof/audio/buffer.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -28,9 +28,9 @@
 #include <rtos/alloc.h>
 #include <sof/list.h>
 #include <sof/math/numbers.h>
-#include <rtos/spinlock.h>
+#include <zephyr/spinlock.h>
 #include <rtos/string.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 #include <ipc/stream.h>
 #include <ipc/topology.h>
 #include <user/trace.h>
@@ -47,37 +47,30 @@
 struct comp_dev;
 struct buffer_cb_transact;
 
-/** \name Trace macros
+/** \name Logging macros
  *  @{
  */
-
-/* buffer tracing */
-extern struct tr_ctx buffer_tr;
 
 /** \brief Retrieves subid (comp id) from the buffer */
 #define buf_get_id(buf_ptr) ((buf_ptr)->stream.runtime_stream_params.id)
 
+#define __BUF_FMT "buf:%u %#x "
+
 #define LOG_ERR_BUF(buf_ptr, fmt, ...) \
-	_log_message(LOG_LEVEL_CRITICAL, NULL, buffer_pipeline_id(buf_ptr), \
-		     buf_get_id(buf_ptr), fmt, ##__VA_ARGS__)
+	LOG_ERR(__BUF_FMT fmt, buffer_pipeline_id(buf_ptr), \
+		buf_get_id(buf_ptr), ##__VA_ARGS__)
 
 #define LOG_WRN_BUF(buf_ptr, fmt, ...) \
-	_log_message(LOG_LEVEL_WARNING, NULL, buffer_pipeline_id(buf_ptr), \
-		     buf_get_id(buf_ptr), fmt, ##__VA_ARGS__)
+	LOG_WRN(__BUF_FMT fmt, buffer_pipeline_id(buf_ptr), \
+		buf_get_id(buf_ptr), ##__VA_ARGS__)
 
 #define LOG_INF_BUF(buf_ptr, fmt, ...) \
-	_log_message(LOG_LEVEL_INFO, NULL, buffer_pipeline_id(buf_ptr), \
-		     buf_get_id(buf_ptr), fmt, ##__VA_ARGS__)
+	LOG_INF(__BUF_FMT fmt, buffer_pipeline_id(buf_ptr), \
+		buf_get_id(buf_ptr), ##__VA_ARGS__)
 
 #define LOG_DBG_BUF(buf_ptr, fmt, ...) \
-	_log_message(LOG_LEVEL_VERBOSE, NULL, buffer_pipeline_id(buf_ptr), \
-		     buf_get_id(buf_ptr), fmt, ##__VA_ARGS__)
-
-/* legacy transition aliases, as in SOF */
-#define buf_err(buf_ptr, __e, ...) LOG_ERR_BUF(buf_ptr, __e, ##__VA_ARGS__)
-#define buf_warn(buf_ptr, __e, ...) LOG_WRN_BUF(buf_ptr, __e, ##__VA_ARGS__)
-#define buf_info(buf_ptr, __e, ...) LOG_INF_BUF(buf_ptr, __e, ##__VA_ARGS__)
-#define buf_dbg(buf_ptr, __e, ...) LOG_DBG_BUF(buf_ptr, __e, ##__VA_ARGS__)
+	LOG_DBG(__BUF_FMT fmt, buffer_pipeline_id(buf_ptr), \
+		buf_get_id(buf_ptr), ##__VA_ARGS__)
 
 /** @}*/
 

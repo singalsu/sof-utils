@@ -4,7 +4,7 @@
  */
 
 /*
- * Testbench copy of SOF src/audio/copier/copier.h (SOF 193e06469): the IPC4
+ * Testbench copy of SOF src/audio/copier/copier.h (SOF 6ae9675f8): the IPC4
  * copier configuration the testbench sends, and the data of the testbench
  * copier (copier.c), which only copies between modules: the host has no
  * host or DAI gateways.

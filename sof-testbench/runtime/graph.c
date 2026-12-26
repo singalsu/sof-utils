@@ -25,7 +25,6 @@
 #include <sof/lib/cpu.h>
 #include <sof/list.h>
 #include <sof/schedule/ll_schedule.h>
-#include <sof/trace/trace.h>
 #include <ipc/stream.h>
 #include <ipc4/base-config.h>
 #include <ipc4/error_status.h>

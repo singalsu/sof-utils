@@ -22,7 +22,7 @@
 #include <sof/audio/source_api.h>
 #include <sof/ipc/topology.h>
 #include <sof/lib/uuid.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 #include <rtos/init.h>
 #include <ipc4/base-config.h>
 #include <ipc4/gateway.h>
@@ -38,7 +38,6 @@ LOG_MODULE_REGISTER(copier, CONFIG_SOF_LOG_LEVEL);
 
 SOF_DEFINE_REG_UUID(copier);
 
-DECLARE_TR_CTX(copier_comp_tr, SOF_UUID(copier_uuid), LOG_LEVEL_INFO);
 
 static bool use_no_container_convert_function(enum sof_ipc_frame in,
 					      enum sof_ipc_frame valid_in_bits,
@@ -101,7 +100,7 @@ static int copier_init(struct processing_module *mod)
 
 	/* the host has no host or DAI gateways */
 	if (copier->gtw_cfg.node_id.dw != IPC4_INVALID_NODE_ID) {
-		comp_err(dev, "no gateway %#x on the host", copier->gtw_cfg.node_id.dw);
+		LOG_ERR_COMP(dev, "no gateway %#x on the host", copier->gtw_cfg.node_id.dw);
 		return -ENODEV;
 	}
 
@@ -155,7 +154,7 @@ static int copier_prepare(struct processing_module *mod,
 		int j = IPC4_SRC_QUEUE_ID(buf_get_id(sink));
 
 		if (j >= IPC4_COPIER_MODULE_OUTPUT_PINS_COUNT) {
-			comp_err(dev, "invalid src_queue id %d", j);
+			LOG_ERR_COMP(dev, "invalid src_queue id %d", j);
 			continue;
 		}
 		ipc4_update_buffer_format(sink, &cd->out_fmt[j]);
@@ -164,7 +163,7 @@ static int copier_prepare(struct processing_module *mod,
 	/* pin 0 has the output format of the configuration, or the one set since */
 	cd->converter[0] = copier_converter(&cd->config.base.audio_fmt, &cd->out_fmt[0]);
 	if (!cd->converter[0]) {
-		comp_err(dev, "can't support for in format %d, out format %d",
+		LOG_ERR_COMP(dev, "can't support for in format %d, out format %d",
 			 cd->config.base.audio_fmt.depth, cd->out_fmt[0].depth);
 		return -EINVAL;
 	}
@@ -278,19 +277,19 @@ static int copier_set_sink_fmt(struct processing_module *mod, const void *data,
 		return -EINVAL;
 
 	if (sink_fmt->sink_id >= IPC4_COPIER_MODULE_OUTPUT_PINS_COUNT) {
-		comp_err(dev, "sink id %u is out of range", sink_fmt->sink_id);
+		LOG_ERR_COMP(dev, "sink id %u is out of range", sink_fmt->sink_id);
 		return -EINVAL;
 	}
 
 	if (memcmp(&cd->config.base.audio_fmt, &sink_fmt->source_fmt,
 		   sizeof(sink_fmt->source_fmt))) {
-		comp_err(dev, "source fmt should be equal to input fmt");
+		LOG_ERR_COMP(dev, "source fmt should be equal to input fmt");
 		return -EINVAL;
 	}
 
 	converter = copier_converter(&sink_fmt->source_fmt, &sink_fmt->sink_fmt);
 	if (!converter) {
-		comp_err(dev, "no conversion from depth %u to depth %u",
+		LOG_ERR_COMP(dev, "no conversion from depth %u to depth %u",
 			 sink_fmt->source_fmt.depth, sink_fmt->sink_fmt.depth);
 		return -EINVAL;
 	}
@@ -357,7 +356,7 @@ static int copier_bind(struct processing_module *mod, const struct bind_info *bi
 		return 0;
 
 	if (src_queue_id >= IPC4_COPIER_MODULE_OUTPUT_PINS_COUNT) {
-		comp_err(dev, "invalid src_queue %u", src_queue_id);
+		LOG_ERR_COMP(dev, "invalid src_queue %u", src_queue_id);
 		return -EINVAL;
 	}
 
@@ -370,7 +369,7 @@ static int copier_bind(struct processing_module *mod, const struct bind_info *bi
 		}
 	}
 
-	comp_err(dev, "No sink buffer found for src_queue = %u", src_queue_id);
+	LOG_ERR_COMP(dev, "No sink buffer found for src_queue = %u", src_queue_id);
 	return -ENODEV;
 }
 

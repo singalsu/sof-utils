@@ -7,7 +7,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/ipc/topology.h (SOF 193e06469): the API the SOF
+ * Testbench copy of SOF src/include/sof/ipc/topology.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -19,8 +19,8 @@
 #include <sof/audio/pipeline.h>
 #include <rtos/alloc.h>
 #include <sof/list.h>
-#include <rtos/spinlock.h>
-#include <sof/trace/trace.h>
+#include <zephyr/spinlock.h>
+#include <zephyr/logging/log.h>
 #include <sof/ipc/common.h>
 #include <stdbool.h>
 #include <stdint.h>

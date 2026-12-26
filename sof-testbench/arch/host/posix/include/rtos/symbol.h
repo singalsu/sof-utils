@@ -6,6 +6,6 @@
 #ifndef __RTOS_SYMBOL_H__
 #define __RTOS_SYMBOL_H__
 
-#define EXPORT_SYMBOL(x)
+#include <zephyr/llext/symbol.h>
 
 #endif

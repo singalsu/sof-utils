@@ -30,7 +30,6 @@
 #include <sof/schedule/dp_schedule.h>
 #include <sof/schedule/ll_schedule.h>
 #include <sof/schedule/schedule.h>
-#include <sof/trace/trace.h>
 #include <ipc4/base-config.h>
 #include <ipc4/base_fw.h>
 #include <ipc4/module.h>
@@ -155,7 +154,7 @@ int z_impl_mod_free(struct processing_module *mod, const void *ptr)
 		}
 	}
 
-	comp_err(mod->dev, "no allocation at %p", ptr);
+	LOG_ERR_COMP(mod->dev, "no allocation at %p", ptr);
 	return -EINVAL;
 }
 
@@ -617,7 +616,7 @@ int module_free(struct processing_module *mod)
 	struct module_data *md = &mod->priv;
 
 	if (ops->free && ops->free(mod))
-		comp_warn(mod->dev, "module free failed");
+		LOG_WRN_COMP(mod->dev, "module free failed");
 
 	md->cfg.avail = false;
 	md->cfg.size = 0;
@@ -695,7 +694,7 @@ struct comp_dev *module_adapter_new_ext(const struct comp_driver *drv,
 		};
 
 		if (pipeline_comp_dp_task_init(&dpm, &ext_data)) {
-			comp_cl_err(drv, "DP task creation failed");
+			LOG_ERR("DP task creation failed");
 			goto err;
 		}
 	}
@@ -912,7 +911,7 @@ int module_adapter_prepare(struct comp_dev *dev)
 				   mod->num_of_sinks);
 		if (ret) {
 			if (ret != PPL_STATUS_PATH_STOP)
-				comp_err(dev, "module prepare failed %d", ret);
+				LOG_ERR_COMP(dev, "module prepare failed %d", ret);
 			return ret;
 		}
 	}
@@ -926,7 +925,7 @@ int module_adapter_prepare(struct comp_dev *dev)
 			module_adapter_calculate_dp_period(dev);
 
 		if (dev->period < LL_TIMER_PERIOD_US) {
-			comp_err(dev, "DP period %u us shorter than the LL period", dev->period);
+			LOG_ERR_COMP(dev, "DP period %u us shorter than the LL period", dev->period);
 			return -EINVAL;
 		}
 
@@ -989,7 +988,7 @@ int module_process_sink_src(struct processing_module *mod,
 
 	ret = ops->process(mod, sources, num_of_sources, sinks, num_of_sinks);
 	if (ret && ret != -ENOSPC && ret != -ENODATA) {
-		comp_err(mod->dev, "process failed %d", ret);
+		LOG_ERR_COMP(mod->dev, "process failed %d", ret);
 		return ret;
 	}
 
@@ -1066,7 +1065,7 @@ int module_adapter_reset(struct comp_dev *dev)
 		ret = ops->reset(mod);
 		if (ret) {
 			if (ret != PPL_STATUS_PATH_STOP)
-				comp_err(dev, "module reset failed %d", ret);
+				LOG_ERR_COMP(dev, "module reset failed %d", ret);
 			return ret;
 		}
 	}

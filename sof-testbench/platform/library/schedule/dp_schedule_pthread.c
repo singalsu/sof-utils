@@ -15,7 +15,7 @@
 #include <sof/lib/cpu.h>
 #include <rtos/alloc.h>
 #include <sof/list.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +27,6 @@
 
 SOF_DEFINE_REG_UUID(dp_sched);
 
-DECLARE_TR_CTX(dp_tr, SOF_UUID(dp_sched_uuid), LOG_LEVEL_INFO);
 
 struct scheduler_dp_data {
 	struct list_item tasks;		/* list of active DP tasks */
@@ -264,7 +263,7 @@ static int scheduler_dp_task_shedule(void *data, struct task *task, uint64_t sta
 		}
 		host_cpu = host_pin_thread_to_dsp_core(pdata->thread_id, task->core);
 		pdata->thread_created = true;
-		tr_info(&dp_tr, "DP thread created for task %p on DSP core %d (host CPU %d)",
+		LOG_INF("DP thread created for task %p on DSP core %d (host CPU %d)",
 			task, task->core, host_cpu);
 	}
 
@@ -333,14 +332,14 @@ int scheduler_dp_task_init(struct task **task,
 
 	task_memory = rzalloc(SOF_MEM_FLAG_USER, sizeof(*task_memory));
 	if (!task_memory) {
-		tr_err(&dp_tr, "scheduler_dp_task_init: memory alloc failed");
+		LOG_ERR("scheduler_dp_task_init: memory alloc failed");
 		return -ENOMEM;
 	}
 
 	ret = schedule_task_init(&task_memory->task, uid, SOF_SCHEDULE_DP, 0, ops->run,
 				 mod, core, options);
 	if (ret < 0) {
-		tr_err(&dp_tr, "scheduler_dp_task_init: schedule_task_init failed");
+		LOG_ERR("scheduler_dp_task_init: schedule_task_init failed");
 		rfree(task_memory);
 		return ret;
 	}
@@ -357,14 +356,14 @@ int scheduler_dp_task_init(struct task **task,
 
 	ret = pthread_create(&pdata->thread_id, NULL, dp_thread_fn, &task_memory->task);
 	if (ret != 0) {
-		tr_err(&dp_tr, "scheduler_dp_task_init: pthread_create failed: %d", ret);
+		LOG_ERR("scheduler_dp_task_init: pthread_create failed: %d", ret);
 		pthread_cond_destroy(&pdata->cond);
 		rfree(task_memory);
 		return -ret;
 	}
 	ret = host_pin_thread_to_dsp_core(pdata->thread_id, core);
 	pdata->thread_created = true;
-	tr_info(&dp_tr, "DP thread initialized for module %#x on DSP core %d (host CPU %d)",
+	LOG_INF("DP thread initialized for module %#x on DSP core %d (host CPU %d)",
 		dev_comp_id(mod->dev), core, ret);
 
 	*task = &task_memory->task;

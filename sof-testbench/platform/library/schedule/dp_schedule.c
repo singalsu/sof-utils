@@ -12,7 +12,7 @@
 #include <sof/lib/cpu.h>
 #include <rtos/alloc.h>
 #include <sof/list.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
@@ -24,7 +24,6 @@
 
 SOF_DEFINE_REG_UUID(dp_sched);
 
-DECLARE_TR_CTX(dp_tr, SOF_UUID(dp_sched_uuid), LOG_LEVEL_INFO);
 
 struct scheduler_dp_data {
 	struct list_item tasks;		/* list of active DP tasks */
@@ -206,14 +205,14 @@ int scheduler_dp_task_init(struct task **task,
 
 	task_memory = rzalloc(SOF_MEM_FLAG_USER, sizeof(*task_memory));
 	if (!task_memory) {
-		tr_err(&dp_tr, "scheduler_dp_task_init: memory alloc failed");
+		LOG_ERR("scheduler_dp_task_init: memory alloc failed");
 		return -ENOMEM;
 	}
 
 	ret = schedule_task_init(&task_memory->task, uid, SOF_SCHEDULE_DP, 0, ops->run,
 				 mod, core, options);
 	if (ret < 0) {
-		tr_err(&dp_tr, "scheduler_dp_task_init: schedule_task_init failed");
+		LOG_ERR("scheduler_dp_task_init: schedule_task_init failed");
 		rfree(task_memory);
 		return ret;
 	}

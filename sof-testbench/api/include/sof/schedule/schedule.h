@@ -6,7 +6,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/schedule/schedule.h (SOF dae0dcfb8): the API the SOF
+ * Testbench copy of SOF src/include/sof/schedule/schedule.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -22,7 +22,7 @@
 #include <sof/common.h>
 #include <sof/list.h>
 #include <rtos/task.h>
-#include <sof/trace/trace.h>
+#include <zephyr/logging/log.h>
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>

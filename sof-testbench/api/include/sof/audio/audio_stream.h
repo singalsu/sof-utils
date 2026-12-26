@@ -6,7 +6,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/audio/audio_stream.h (SOF 193e06469): the API the SOF
+ * Testbench copy of SOF src/include/sof/audio/audio_stream.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 

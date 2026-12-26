@@ -19,7 +19,6 @@
 
 SOF_DEFINE_REG_UUID(ll_sched_lib);
 
-DECLARE_TR_CTX(ll_tr, SOF_UUID(ll_sched_lib_uuid), LOG_LEVEL_INFO);
 
 static int host_current_core_id;
 
@@ -162,7 +161,7 @@ int schedule_task_init_ll(struct task *task,
 /* initialize scheduler */
 int scheduler_init_ll(struct ll_schedule_domain *domain)
 {
-	tr_info(&ll_tr, "ll_scheduler_init()");
+	LOG_INF("ll_scheduler_init()");
 
 	list_init(&sched_list);
 	scheduler_init(SOF_SCHEDULE_LL_TIMER, &schedule_ll_ops, NULL);

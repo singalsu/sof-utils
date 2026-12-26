@@ -7,7 +7,7 @@
  */
 
 /*
- * Testbench copy of SOF src/include/sof/audio/component_ext.h (SOF 193e06469): the API the SOF
+ * Testbench copy of SOF src/include/sof/audio/component_ext.h (SOF 6ae9675f8): the API the SOF
  * modules use, without the firmware internals. Keep it in step with SOF.
  */
 
@@ -89,7 +89,7 @@ static inline int comp_params(struct comp_dev *dev,
  * TODO: Remove this once the bug gets fixed.
  */
 			if (ret < 0)
-				comp_err(dev, "pcm params verification failed");
+				LOG_ERR_COMP(dev, "pcm params verification failed");
 		}
 	}
 
