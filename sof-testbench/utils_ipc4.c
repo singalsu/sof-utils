@@ -200,11 +200,11 @@ static int tb_prepare_widgets_playback(struct testbench_prm *tp,
 				       struct tplg_comp_info *starting_comp_info,
 				       struct tplg_comp_info *current_comp_info)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* for playback */
-	list_for_item(item, &tp->route_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 		struct tplg_route_info *route_info = container_of(item, struct tplg_route_info,
 								  item);
 		bool sink_already_prepared;
@@ -247,11 +247,11 @@ static int tb_prepare_widgets_capture(struct testbench_prm *tp,
 				      struct tplg_comp_info *starting_comp_info,
 				      struct tplg_comp_info *current_comp_info)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* for capture */
-	list_for_item(item, &tp->route_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 		struct tplg_route_info *route_info = container_of(item, struct tplg_route_info,
 								  item);
 		bool source_already_prepared;
@@ -352,11 +352,11 @@ static int tb_set_up_widgets_playback(struct testbench_prm *tp,
 				      struct tplg_comp_info *starting_comp_info,
 				      struct tplg_comp_info *current_comp_info)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* for playback */
-	list_for_item(item, &tp->route_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 		struct tplg_route_info *route_info = container_of(item, struct tplg_route_info,
 								  item);
 		bool sink_already_set_up;
@@ -403,11 +403,11 @@ static int tb_set_up_widgets_capture(struct testbench_prm *tp,
 				     struct tplg_comp_info *starting_comp_info,
 				     struct tplg_comp_info *current_comp_info)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* for capture */
-	list_for_item(item, &tp->route_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 		struct tplg_route_info *route_info = container_of(item, struct tplg_route_info,
 								  item);
 		bool source_already_set_up;
@@ -454,11 +454,11 @@ static int tb_set_up_pipelines(struct testbench_prm *tp, int dir)
 {
 	struct tplg_comp_info *host = NULL;
 	struct tplg_pcm_info *pcm_info;
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* First pass: prepare widgets and calculate pipeline memory usage across all enabled PCMs */
-	list_for_item(item, &tp->pcm_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->pcm_list, item) {
 		pcm_info = container_of(item, struct tplg_pcm_info, item);
 		host = dir ? pcm_info->capture_host : pcm_info->playback_host;
 
@@ -475,7 +475,7 @@ static int tb_set_up_pipelines(struct testbench_prm *tp, int dir)
 	}
 
 	/* Second pass: create pipelines, instantiate widgets, and bind routes */
-	list_for_item(item, &tp->pcm_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->pcm_list, item) {
 		pcm_info = container_of(item, struct tplg_pcm_info, item);
 		host = dir ? pcm_info->capture_host : pcm_info->playback_host;
 
@@ -524,11 +524,11 @@ static int tb_free_widgets_playback(struct testbench_prm *tp,
 				    struct tplg_comp_info *current_comp_info)
 {
 	struct tplg_route_info *route_info;
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* for playback */
-	list_for_item(item, &tp->route_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 		route_info = container_of(item, struct tplg_route_info, item);
 		if (route_info->source != current_comp_info || !route_info->set_up)
 			continue;
@@ -558,11 +558,11 @@ static int tb_free_widgets_capture(struct testbench_prm *tp,
 				   struct tplg_comp_info *current_comp_info)
 {
 	struct tplg_route_info *route_info;
-	struct list_item *item;
+	sys_dnode_t *item;
 	int ret;
 
 	/* for capture */
-	list_for_item(item, &tp->route_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 		route_info = container_of(item, struct tplg_route_info, item);
 		if (route_info->sink != current_comp_info || !route_info->set_up)
 			continue;
@@ -591,7 +591,7 @@ static int tb_free_pipelines(struct testbench_prm *tp, int dir)
 {
 	struct tplg_pipeline_list *pipeline_list;
 	struct tplg_pcm_info *pcm_info;
-	struct list_item *item;
+	sys_dnode_t *item;
 	struct tplg_comp_info *host = NULL;
 	int ret, i;
 
@@ -600,7 +600,7 @@ static int tb_free_pipelines(struct testbench_prm *tp, int dir)
 	else
 		pipeline_list = &tp->playback_pipeline_list;
 
-	list_for_item(item, &tp->pcm_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->pcm_list, item) {
 		pcm_info = container_of(item, struct tplg_pcm_info, item);
 		if (dir)
 			host = pcm_info->capture_host;
@@ -643,7 +643,7 @@ static int tb_free_pipelines(struct testbench_prm *tp, int dir)
 
 int tb_free_all_pipelines(struct testbench_prm *tp)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 
 	tb_debug_print("freeing playback direction\n");
 	tb_free_pipelines(tp, SOF_IPC_STREAM_PLAYBACK);
@@ -652,8 +652,8 @@ int tb_free_all_pipelines(struct testbench_prm *tp)
 	tb_free_pipelines(tp, SOF_IPC_STREAM_CAPTURE);
 
 	/* Ensure any remaining set-up routes or pipelines are cleaned up */
-	if (tp->route_list.next) {
-		list_for_item(item, &tp->route_list) {
+	if (tp->route_list.head) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->route_list, item) {
 			struct tplg_route_info *route_info =
 				container_of(item, struct tplg_route_info, item);
 
@@ -661,8 +661,8 @@ int tb_free_all_pipelines(struct testbench_prm *tp)
 				tb_free_route(tp, route_info);
 		}
 	}
-	if (tp->pipeline_list.next) {
-		list_for_item(item, &tp->pipeline_list) {
+	if (tp->pipeline_list.head) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->pipeline_list, item) {
 			struct tplg_pipeline_info *pipe_info =
 				container_of(item, struct tplg_pipeline_info, item);
 
@@ -687,23 +687,23 @@ void tb_free_topology(struct testbench_prm *tp)
 	struct tplg_pipeline_info *pipe_info;
 	struct tplg_context *ctx = &tp->tplg;
 	struct sof_ipc4_available_audio_format *available_fmts;
-	struct list_item *item, *_item;
+	sys_dnode_t *item, *_item;
 	uint32_t i;
 
-	if (tp->pcm_list.next) {
-		list_for_item_safe(item, _item, &tp->pcm_list) {
+	if (tp->pcm_list.head) {
+		SYS_DLIST_FOR_EACH_NODE_SAFE(&tp->pcm_list, item, _item) {
 			pcm_info = container_of(item, struct tplg_pcm_info, item);
-			list_item_del(item);
+			sys_dlist_remove(item);
 			free(pcm_info->name);
 			free(pcm_info);
 		}
 	}
 
-	if (tp->widget_list.next) {
-		list_for_item_safe(item, _item, &tp->widget_list) {
+	if (tp->widget_list.head) {
+		SYS_DLIST_FOR_EACH_NODE_SAFE(&tp->widget_list, item, _item) {
 			comp_info = container_of(item, struct tplg_comp_info, item);
 			available_fmts = &comp_info->available_fmt;
-			list_item_del(item);
+			sys_dlist_remove(item);
 			if (comp_info->pins_info.input_pin_binding) {
 				for (i = 0; i < comp_info->pins_info.num_input_pins; i++)
 					free(comp_info->pins_info.input_pin_binding[i]);
@@ -723,27 +723,27 @@ void tb_free_topology(struct testbench_prm *tp)
 		}
 	}
 
-	if (tp->route_list.next) {
-		list_for_item_safe(item, _item, &tp->route_list) {
+	if (tp->route_list.head) {
+		SYS_DLIST_FOR_EACH_NODE_SAFE(&tp->route_list, item, _item) {
 			route_info = container_of(item, struct tplg_route_info, item);
-			list_item_del(item);
+			sys_dlist_remove(item);
 			free(route_info);
 		}
 	}
 
-	if (tp->pipeline_list.next) {
-		list_for_item_safe(item, _item, &tp->pipeline_list) {
+	if (tp->pipeline_list.head) {
+		SYS_DLIST_FOR_EACH_NODE_SAFE(&tp->pipeline_list, item, _item) {
 			pipe_info = container_of(item, struct tplg_pipeline_info, item);
-			list_item_del(item);
+			sys_dlist_remove(item);
 			free(pipe_info->name);
 			free(pipe_info);
 		}
 	}
 
-	list_init(&tp->pcm_list);
-	list_init(&tp->widget_list);
-	list_init(&tp->route_list);
-	list_init(&tp->pipeline_list);
+	sys_dlist_init(&tp->pcm_list);
+	sys_dlist_init(&tp->widget_list);
+	sys_dlist_init(&tp->route_list);
+	sys_dlist_init(&tp->pipeline_list);
 
 	free(ctx->tplg_base);
 	ctx->tplg_base = NULL;
@@ -836,12 +836,12 @@ int tb_set_bytes_control(struct testbench_prm *tp, struct tb_ctl *ctl, uint32_t 
 void tb_collect_heap_usage(struct testbench_prm *tp, struct tb_heap_usage_record *records,
 			   int *count_out)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	size_t hwm;
 	int count = 0;
 
-	if (tp && tp->widget_list.next && !list_is_empty(&tp->widget_list)) {
-		list_for_item(item, &tp->widget_list) {
+	if (tp && tp->widget_list.head && !sys_dlist_is_empty(&tp->widget_list)) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 			struct tplg_comp_info *info = container_of(item, struct tplg_comp_info, item);
 			uint32_t comp_id = IPC4_COMP_ID(info->module_id, info->instance_id);
 			struct comp_dev *dev = ipc4_get_comp_dev(comp_id);
@@ -867,8 +867,8 @@ void tb_collect_heap_usage(struct testbench_prm *tp, struct tb_heap_usage_record
 			records[count].heap_max = hwm;
 			count++;
 		}
-	} else if (sof_get() && sof_get()->ipc && sof_get()->ipc->comp_list.next) {
-		list_for_item(item, &sof_get()->ipc->comp_list) {
+	} else if (sof_get() && sof_get()->ipc && sof_get()->ipc->comp_list.head) {
+		SYS_DLIST_FOR_EACH_NODE(&sof_get()->ipc->comp_list, item) {
 			struct ipc_comp_dev *icd = container_of(item, struct ipc_comp_dev, list);
 			uint32_t mid;
 

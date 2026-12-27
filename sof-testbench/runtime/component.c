@@ -17,7 +17,7 @@
 #include <sof/audio/pipeline.h>
 #include <sof/audio/sink_source_utils.h>
 #include <sof/lib/uuid.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <ipc4/base-config.h>
 #include <zephyr/logging/log.h>
 #if defined(SOF_HOST_TELEMETRY)
@@ -39,19 +39,19 @@ static struct comp_driver_list drivers;
 void sys_comp_init(struct sof *sof)
 {
 	sof->comp_drivers = &drivers;
-	list_init(&drivers.list);
+	sys_dlist_init(&drivers.list);
 }
 
 int comp_register(struct comp_driver_info *drv)
 {
-	list_item_prepend(&drv->list, &comp_drivers_get()->list);
+	sys_dlist_prepend(&comp_drivers_get()->list, &drv->list);
 
 	return 0;
 }
 
 void comp_unregister(struct comp_driver_info *drv)
 {
-	list_item_del(&drv->list);
+	sys_dlist_remove(&drv->list);
 }
 
 /* the state of @dev after @cmd, or an error for a command not valid in its state */

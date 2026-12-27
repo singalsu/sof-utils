@@ -139,10 +139,10 @@ struct testbench_prm {
 	struct tb_glb_state glb_ctx;
 
 #if CONFIG_IPC_MAJOR_4
-	struct list_item widget_list;
-	struct list_item route_list;
-	struct list_item pcm_list;
-	struct list_item pipeline_list;
+	sys_dlist_t widget_list;
+	sys_dlist_t route_list;
+	sys_dlist_t pcm_list;
+	sys_dlist_t pipeline_list;
 	int instance_ids[SND_SOC_TPLG_DAPM_LAST];
 	struct tb_mq_desc ipc_tx;
 	struct tb_mq_desc ipc_rx;

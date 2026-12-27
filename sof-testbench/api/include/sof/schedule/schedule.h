@@ -20,7 +20,7 @@
 #define __SOF_SCHEDULE_SCHEDULE_H__
 
 #include <sof/common.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <rtos/task.h>
 #include <zephyr/logging/log.h>
 #include <errno.h>
@@ -180,7 +180,7 @@ struct scheduler_ops {
  * @brief Descriptor container representing a registered scheduler instance.
  */
 struct schedule_data {
-	struct list_item list;			/**< List node linking this scheduler into the per-core schedulers list. */
+	sys_dnode_t list;			/**< List node linking this scheduler into the per-core schedulers list. */
 	int type;				/**< Scheduler type identifier (SOF_SCHEDULE_*). */
 	const struct scheduler_ops *ops;	/**< Pointer to scheduler operations table. */
 	void *data;				/**< Pointer to scheduler-specific private context data. */
@@ -190,7 +190,7 @@ struct schedule_data {
  * @brief Container holding the linked list of all registered schedulers on a core.
  */
 struct schedulers {
-	struct list_item list;	/**< Head of the linked list of registered schedulers. */
+	sys_dlist_t list;	/**< Head of the linked list of registered schedulers. */
 };
 
 /**
@@ -209,12 +209,12 @@ struct schedulers **arch_schedulers_get(void);
 static inline void *scheduler_list_get_data(struct schedulers *schedulers, uint16_t type)
 {
 	struct schedule_data *sch;
-	struct list_item *slist;
+	sys_dnode_t *slist;
 
 	if (!schedulers)
 		return NULL;
 
-	list_for_item(slist, &schedulers->list) {
+	SYS_DLIST_FOR_EACH_NODE(&schedulers->list, slist) {
 		sch = container_of(slist, struct schedule_data, list);
 		if (type == sch->type)
 			return sch->data;
@@ -393,9 +393,9 @@ static inline void schedule_free(void)
 {
 	struct schedulers *schedulers = *arch_schedulers_get();
 	struct schedule_data *sch;
-	struct list_item *slist;
+	sys_dnode_t *slist;
 
-	list_for_item(slist, &schedulers->list) {
+	SYS_DLIST_FOR_EACH_NODE(&schedulers->list, slist) {
 		sch = container_of(slist, struct schedule_data, list);
 		if (sch->ops->scheduler_free)
 			sch->ops->scheduler_free(sch->data);

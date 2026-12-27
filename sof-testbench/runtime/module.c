@@ -26,7 +26,7 @@
 #include <sof/ipc/common.h>
 #include <sof/ipc/topology.h>
 #include <platform/lib/mailbox.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <sof/schedule/dp_schedule.h>
 #include <sof/schedule/ll_schedule.h>
 #include <sof/schedule/schedule.h>
@@ -48,7 +48,7 @@ LOG_MODULE_REGISTER(module_adapter, CONFIG_SOF_LOG_LEVEL);
  */
 
 struct tb_mod_res {
-	struct list_item list;
+	sys_dnode_t list;
 	enum mod_resource_type type;
 	union {
 		void *ptr;
@@ -61,7 +61,7 @@ void mod_resource_init(struct processing_module *mod)
 {
 	struct module_resources *res = &mod->priv.resources;
 
-	list_init(&res->list);
+	sys_dlist_init(&res->list);
 	res->heap_usage = 0;
 	res->heap_high_water_mark = 0;
 }
@@ -72,7 +72,7 @@ static struct tb_mod_res *mod_res_add(struct processing_module *mod, enum mod_re
 
 	if (r) {
 		r->type = type;
-		list_item_append(&r->list, &mod->priv.resources.list);
+		sys_dlist_append(&mod->priv.resources.list, &r->list);
 	}
 
 	return r;
@@ -94,7 +94,7 @@ static void mod_res_release(struct processing_module *mod, struct tb_mod_res *r)
 		break;
 	}
 
-	list_item_del(&r->list);
+	sys_dlist_remove(&r->list);
 	rfree(r);
 }
 
@@ -140,12 +140,12 @@ void *z_impl_mod_alloc_ext(struct processing_module *mod, uint32_t flags, size_t
 
 int z_impl_mod_free(struct processing_module *mod, const void *ptr)
 {
-	struct list_item *item, *tmp;
+	sys_dnode_t *item, *tmp;
 
 	if (!ptr)
 		return 0;
 
-	list_for_item_safe(item, tmp, &mod->priv.resources.list) {
+	SYS_DLIST_FOR_EACH_NODE_SAFE(&mod->priv.resources.list, item, tmp) {
 		struct tb_mod_res *r = container_of(item, struct tb_mod_res, list);
 
 		if (r->ptr == ptr) {
@@ -160,9 +160,9 @@ int z_impl_mod_free(struct processing_module *mod, const void *ptr)
 
 void z_impl_mod_free_all(struct processing_module *mod)
 {
-	struct list_item *item, *tmp;
+	sys_dnode_t *item, *tmp;
 
-	list_for_item_safe(item, tmp, &mod->priv.resources.list)
+	SYS_DLIST_FOR_EACH_NODE_SAFE(&mod->priv.resources.list, item, tmp)
 		mod_res_release(mod, container_of(item, struct tb_mod_res, list));
 
 	mod_resource_init(mod);
@@ -171,10 +171,10 @@ void z_impl_mod_free_all(struct processing_module *mod)
 /* a module has one data blob handler */
 struct comp_data_blob_handler *z_impl_mod_data_blob_handler_new(struct processing_module *mod)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	struct tb_mod_res *r;
 
-	list_for_item(item, &mod->priv.resources.list) {
+	SYS_DLIST_FOR_EACH_NODE(&mod->priv.resources.list, item) {
 		r = container_of(item, struct tb_mod_res, list);
 		if (r->type == MOD_RES_BLOB_HANDLER)
 			return r->bhp;
@@ -186,7 +186,7 @@ struct comp_data_blob_handler *z_impl_mod_data_blob_handler_new(struct processin
 
 	r->bhp = comp_data_blob_handler_new_ext(mod->dev, false, NULL, NULL);
 	if (!r->bhp) {
-		list_item_del(&r->list);
+		sys_dlist_remove(&r->list);
 		rfree(r);
 		return NULL;
 	}
@@ -203,9 +203,9 @@ int z_impl_mod_data_blob_set(struct processing_module *mod,
 			     enum module_cfg_fragment_position pos, uint32_t data_offset_size,
 			     const uint8_t *fragment_in, size_t fragment_size)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 
-	list_for_item(item, &mod->priv.resources.list) {
+	SYS_DLIST_FOR_EACH_NODE(&mod->priv.resources.list, item) {
 		struct tb_mod_res *r = container_of(item, struct tb_mod_res, list);
 
 		if (r->type == MOD_RES_BLOB_HANDLER)

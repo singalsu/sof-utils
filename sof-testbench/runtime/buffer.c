@@ -26,7 +26,7 @@
 #include <sof/audio/sink_source_utils.h>
 #include <sof/audio/source_api.h>
 #include <sof/lib/uuid.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <zephyr/logging/log.h>
 
 #include <errno.h>
@@ -541,22 +541,25 @@ void comp_update_buffer_consume(struct comp_buffer *buffer, uint32_t bytes)
 }
 
 /* link a buffer into the buffer list @head of a component */
-int buffer_attach(struct comp_buffer *buffer, struct list_item *head, int dir)
+int buffer_attach(struct comp_buffer *buffer, sys_dlist_t *head, int dir)
 {
-	struct list_item *list = dir == PPL_DIR_DOWNSTREAM ? &buffer->source_list :
-							     &buffer->sink_list;
+	sys_dnode_t *list = dir == PPL_DIR_DOWNSTREAM ? &buffer->source_list :
+							&buffer->sink_list;
 
-	if (!list_is_empty(list))
+	if (sys_dnode_is_linked(list))
 		return -EALREADY;
 
-	list_item_prepend(list, head);
+	sys_dlist_prepend(head, list);
 
 	return 0;
 }
 
-void buffer_detach(struct comp_buffer *buffer, struct list_item *head, int dir)
+void buffer_detach(struct comp_buffer *buffer, sys_dlist_t *head, int dir)
 {
-	list_item_del(dir == PPL_DIR_DOWNSTREAM ? &buffer->source_list : &buffer->sink_list);
+	sys_dnode_t *node = dir == PPL_DIR_DOWNSTREAM ? &buffer->source_list : &buffer->sink_list;
+
+	if (sys_dnode_is_linked(node))
+		sys_dlist_remove(node);
 }
 
 /*

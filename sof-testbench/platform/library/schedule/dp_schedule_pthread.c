@@ -14,7 +14,7 @@
 #include <platform/lib/telemetry_sched.h>
 #include <sof/lib/cpu.h>
 #include <rtos/alloc.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <zephyr/logging/log.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -29,7 +29,7 @@ SOF_DEFINE_REG_UUID(dp_sched);
 
 
 struct scheduler_dp_data {
-	struct list_item tasks;		/* list of active DP tasks */
+	sys_dlist_t tasks;		/* list of active DP tasks */
 	pthread_mutex_t lock;		/* mutex protecting tasks list and events */
 	pthread_cond_t tick_done_cond;	/* signalled when running DP tasks finish a tick */
 	uint32_t running_count;		/* number of DP tasks currently running in this tick */
@@ -50,11 +50,11 @@ struct task_dp_pdata {
  */
 static void scheduler_dp_recalculate_thread(struct scheduler_dp_data *dp_sch)
 {
-	struct list_item *tlist;
+	sys_dnode_t *tlist;
 	struct task *curr_task;
 	struct task_dp_pdata *pdata;
 
-	list_for_item(tlist, &dp_sch->tasks) {
+	SYS_DLIST_FOR_EACH_NODE(&dp_sch->tasks, tlist) {
 		curr_task = container_of(tlist, struct task, list);
 		pdata = curr_task->priv_data;
 		struct processing_module *mod = pdata->mod;
@@ -129,9 +129,9 @@ static void *dp_thread_fn(void *arg)
 			if (task->state == SOF_TASK_STATE_RUNNING) {
 				uint64_t t0, t1;
 				uint32_t core_dp_cnt = 0;
-				struct list_item *it;
+				sys_dnode_t *it;
 
-				list_for_item(it, &dp_sch->tasks) {
+				SYS_DLIST_FOR_EACH_NODE(&dp_sch->tasks, it) {
 					struct task *t = container_of(it, struct task, list);
 
 					if (t->core == task->core)
@@ -154,10 +154,10 @@ static void *dp_thread_fn(void *arg)
 					break;
 				case SOF_TASK_STATE_CANCEL:
 				case SOF_TASK_STATE_COMPLETED:
-					list_item_del(&task->list);
+					sys_dlist_remove(&task->list);
 					break;
 				default:
-					list_item_del(&task->list);
+					sys_dlist_remove(&task->list);
 					task->state = SOF_TASK_STATE_CANCEL;
 					break;
 				}
@@ -199,7 +199,7 @@ static int scheduler_dp_task_stop(void *data, struct task *task)
 
 	if (task->state == SOF_TASK_STATE_QUEUED ||
 	    task->state == SOF_TASK_STATE_RUNNING)
-		list_item_del(&task->list);
+		sys_dlist_remove(&task->list);
 
 	task->state = SOF_TASK_STATE_CANCEL;
 	pdata->event |= DP_TASK_EVENT_CANCEL;
@@ -268,7 +268,7 @@ static int scheduler_dp_task_shedule(void *data, struct task *task, uint64_t sta
 	}
 
 	task->state = SOF_TASK_STATE_QUEUED;
-	list_item_prepend(&task->list, &dp_sch->tasks);
+	sys_dlist_prepend(&dp_sch->tasks, &task->list);
 	pdata->mod->dp_startup_delay = true;
 	pdata->ll_cycles_to_start = 0;
 
@@ -303,7 +303,7 @@ int scheduler_dp_init(void)
 	if (!dp_sch)
 		return -ENOMEM;
 
-	list_init(&dp_sch->tasks);
+	sys_dlist_init(&dp_sch->tasks);
 	pthread_mutex_init(&dp_sch->lock, NULL);
 	pthread_cond_init(&dp_sch->tick_done_cond, NULL);
 

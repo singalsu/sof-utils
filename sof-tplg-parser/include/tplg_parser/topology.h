@@ -21,7 +21,7 @@
 #include <ipc4/module.h>
 #include <kernel/tokens.h>
 #include <sof/lib/uuid.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <volume/peak_volume.h>
 #include <src/src_ipc.h>
 #include <asrc/asrc_ipc4.h>
@@ -121,7 +121,7 @@ struct tplg_pipeline_info {
 	int priority;
 	bool set_up;
 	char *name;
-	struct list_item item; /* item in a list */
+	sys_dnode_t item; /* item in a list */
 };
 
 #define SOF_WIDGET_MAX_NUM_PINS	8
@@ -136,7 +136,7 @@ struct tplg_pins_info {
 };
 
 struct tplg_comp_info {
-	struct list_item item; /* item in a list */
+	sys_dnode_t item; /* item in a list */
 	struct sof_ipc4_available_audio_format available_fmt; /* available formats in tplg */
 	struct ipc4_module_init_instance module_init;
 	struct ipc4_base_module_cfg basecfg;
@@ -168,7 +168,7 @@ struct tplg_route_info {
 	int src_queue_id;
 	int dst_queue_id;
 	bool set_up;
-	struct list_item item; /* item in a list */
+	sys_dnode_t item; /* item in a list */
 };
 
 struct tplg_pipeline_list {
@@ -181,7 +181,7 @@ struct tplg_pcm_info {
 	int id;
 	struct tplg_comp_info *playback_host;
 	struct tplg_comp_info *capture_host;
-	struct list_item item; /* item in a list */
+	sys_dnode_t item; /* item in a list */
 	struct tplg_pipeline_list playback_pipeline_list;
 	struct tplg_pipeline_list capture_pipeline_list;
 };
@@ -386,9 +386,9 @@ int sof_parse_token_sets(void *object, const struct sof_topology_token *tokens,
 			 int count, struct snd_soc_tplg_vendor_array *array,
 			 int priv_size, int num_sets, int object_size);
 int tplg_parse_widget_audio_formats(struct tplg_context *ctx);
-int tplg_parse_graph(struct tplg_context *ctx, struct list_item *widget_list,
-		     struct list_item *route_list);
-int tplg_parse_pcm(struct tplg_context *ctx, struct list_item *widget_list,
-		   struct list_item *pcm_list);
+int tplg_parse_graph(struct tplg_context *ctx, sys_dlist_t *widget_list,
+		     sys_dlist_t *route_list);
+int tplg_parse_pcm(struct tplg_context *ctx, sys_dlist_t *widget_list,
+		   sys_dlist_t *pcm_list);
 
 #endif

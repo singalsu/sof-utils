@@ -27,7 +27,7 @@ int schedule_task_init(struct task *task,
 {
 	struct schedulers *schedulers = *arch_schedulers_get();
 	struct schedule_data *sch = NULL;
-	struct list_item *slist;
+	sys_dnode_t *slist;
 
 	if (type >= SOF_SCHEDULE_COUNT)
 		return -EINVAL;
@@ -36,7 +36,7 @@ int schedule_task_init(struct task *task,
 		return -ENODEV;
 
 	task->sch = NULL;
-	list_for_item(slist, &schedulers->list) {
+	SYS_DLIST_FOR_EACH_NODE(&schedulers->list, slist) {
 		sch = container_of(slist, struct schedule_data, list);
 		if (type == sch->type) {
 			task->sch = sch;
@@ -67,10 +67,10 @@ static void scheduler_register(struct schedule_data *scheduler)
 	if (!*sch) {
 		/* init schedulers list */
 		*sch = calloc(1, sizeof(**sch));
-		list_init(&(*sch)->list);
+		sys_dlist_init(&(*sch)->list);
 	}
 
-	list_item_append(&scheduler->list, &(*sch)->list);
+	sys_dlist_append(&(*sch)->list, &scheduler->list);
 }
 
 void scheduler_init(int type, const struct scheduler_ops *ops, void *data)
@@ -78,7 +78,7 @@ void scheduler_init(int type, const struct scheduler_ops *ops, void *data)
 	struct schedule_data *sch;
 
 	sch = calloc(1, sizeof(*sch));
-	list_init(&sch->list);
+	sys_dnode_init(&sch->list);
 	sch->type = type;
 	sch->ops = ops;
 	sch->data = data;

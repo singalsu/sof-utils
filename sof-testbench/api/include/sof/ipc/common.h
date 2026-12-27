@@ -16,7 +16,7 @@
 
 #include <rtos/bit.h>
 #include <rtos/alloc.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <rtos/task.h>
 #include <rtos/sof.h>
 #include <zephyr/spinlock.h>
@@ -140,14 +140,14 @@ struct ipc {
 	/* in struct ipc_kstate with CONFIG_SOF_USERSPACE_LL, use ipc_ks() */
 	struct k_spinlock lock;		/* locking mechanism */
 	int pm_prepare_D3;		/* do we need to prepare for D3 */
-	struct list_item msg_list;	/* queue of messages to be sent */
+	sys_dlist_t msg_list;	/* queue of messages to be sent */
 	uint32_t task_mask;		/* tasks to be completed by this IPC */
 	void *comp_data;
 
 	bool is_notification_pending;	/* notification is being sent to host */
 	unsigned int core;		/* core, processing the IPC */
 
-	struct list_item comp_list;	/* list of component devices */
+	sys_dlist_t comp_list;	/* list of component devices */
 
 	/* processing task, in struct ipc_kstate with CONFIG_SOF_USERSPACE_LL */
 #if CONFIG_TWB_IPC_TASK

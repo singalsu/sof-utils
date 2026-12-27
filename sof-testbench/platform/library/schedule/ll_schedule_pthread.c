@@ -33,7 +33,7 @@ SOF_DEFINE_REG_UUID(ll_sched_lib);
 struct ll_core_worker {
 	int core_id;
 	int host_cpu;
-	struct list_item sched_list;
+	sys_dlist_t sched_list;
 	pthread_t thread_id;
 	bool thread_created;
 	pthread_cond_t wake_cond;
@@ -110,7 +110,7 @@ int host_pin_thread_to_dsp_core(pthread_t thread, int dsp_core)
 static void *ll_core_thread_fn(void *arg)
 {
 	struct ll_core_worker *worker = arg;
-	struct list_item *tlist, *tlist_;
+	sys_dnode_t *tlist, *tlist_;
 	struct task *task;
 	enum task_state state;
 
@@ -132,7 +132,7 @@ static void *ll_core_thread_fn(void *arg)
 		uint32_t tasks_run = 0;
 
 		/* iterate through this core's LL task list */
-		list_for_item_safe(tlist, tlist_, &worker->sched_list) {
+		SYS_DLIST_FOR_EACH_NODE_SAFE(&worker->sched_list, tlist, tlist_) {
 			task = container_of(tlist, struct task, list);
 
 			/* only run queued tasks */
@@ -144,7 +144,7 @@ static void *ll_core_thread_fn(void *arg)
 
 				if (state == SOF_TASK_STATE_COMPLETED) {
 					task->state = SOF_TASK_STATE_COMPLETED;
-					list_item_del(&task->list);
+					sys_dlist_remove(&task->list);
 				} else if (task->state == SOF_TASK_STATE_RUNNING) {
 					task->state = SOF_TASK_STATE_QUEUED;
 				}
@@ -175,7 +175,7 @@ void schedule_ll_run_tasks(void)
 	pthread_mutex_lock(&ll_sched_lock);
 
 	for (c = 0; c < CONFIG_CORE_COUNT; c++) {
-		if (!list_is_empty(&ll_workers[c].sched_list)) {
+		if (!sys_dlist_is_empty(&ll_workers[c].sched_list)) {
 			if (!any_active) {
 				host_telem_ll_tick_begin();
 				any_active = true;
@@ -227,13 +227,13 @@ static int schedule_ll_task(void *data, struct task *task, uint64_t start,
 		worker->thread_created = true;
 		LOG_INF("LL worker thread created for DSP core %d (host CPU %d)",
 			core, worker->host_cpu);
-	} else if (list_is_empty(&worker->sched_list)) {
+	} else if (sys_dlist_is_empty(&worker->sched_list)) {
 		LOG_INF("LL worker thread created for DSP core %d (host CPU %d)",
 			core, worker->host_cpu);
 	}
 
 	/* add task to core's list */
-	list_item_prepend(&task->list, &worker->sched_list);
+	sys_dlist_prepend(&worker->sched_list, &task->list);
 	task->state = SOF_TASK_STATE_QUEUED;
 	task->start = 0;
 
@@ -280,7 +280,7 @@ static int schedule_ll_task_cancel(void *data, struct task *task)
 
 	if (task->state == SOF_TASK_STATE_QUEUED ||
 	    task->state == SOF_TASK_STATE_RUNNING)
-		list_item_del(&task->list);
+		sys_dlist_remove(&task->list);
 
 	/* delete task */
 	task->state = SOF_TASK_STATE_CANCEL;
@@ -297,7 +297,7 @@ static int schedule_ll_task_free(void *data, struct task *task)
 
 	if (task->state == SOF_TASK_STATE_QUEUED ||
 	    task->state == SOF_TASK_STATE_RUNNING)
-		list_item_del(&task->list);
+		sys_dlist_remove(&task->list);
 
 	task->state = SOF_TASK_STATE_FREE;
 
@@ -342,7 +342,7 @@ int scheduler_init_ll(struct ll_schedule_domain *domain)
 		ll_workers[c].thread_created = false;
 		ll_workers[c].run_tick = false;
 		ll_workers[c].stop = false;
-		list_init(&ll_workers[c].sched_list);
+		sys_dlist_init(&ll_workers[c].sched_list);
 		pthread_cond_init(&ll_workers[c].wake_cond, NULL);
 	}
 

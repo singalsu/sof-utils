@@ -113,4 +113,9 @@
 #define MB(x) (KB(x) << 10)
 #endif
 
+#ifndef CONTAINER_OF
+#define CONTAINER_OF(ptr, type, field) \
+	((type *)(((char *)(ptr)) - offsetof(type, field)))
+#endif
+
 #endif /* __POSIX_ZEPHYR_SYS_UTIL_H__ */

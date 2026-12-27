@@ -23,7 +23,7 @@ SOF_DEFINE_REG_UUID(ll_sched_lib);
 static int host_current_core_id;
 
 /* list of all tasks */
-static struct list_item sched_list;
+static sys_dlist_t sched_list;
 
 int arch_cpu_get_id(void)
 {
@@ -37,7 +37,7 @@ void host_cpu_set_id(int id)
 
 void schedule_ll_run_tasks(void)
 {
-	struct list_item *tlist, *tlist_;
+	sys_dnode_t *tlist, *tlist_;
 	struct task *task;
 	enum task_state state;
 	uint64_t core_cycles[CONFIG_CORE_COUNT] = { 0 };
@@ -45,13 +45,13 @@ void schedule_ll_run_tasks(void)
 	int c;
 
 	/* list empty then return */
-	if (list_is_empty(&sched_list))
+	if (sys_dlist_is_empty(&sched_list))
 		fprintf(stdout, "LL scheduler thread exit - list empty\n");
 	else
 		host_telem_ll_tick_begin();
 
 	/* iterate through the task list */
-	list_for_item_safe(tlist, tlist_, &sched_list) {
+	SYS_DLIST_FOR_EACH_NODE_SAFE(&sched_list, tlist, tlist_) {
 		task = container_of(tlist, struct task, list);
 
 		/* only run queued tasks */
@@ -71,7 +71,7 @@ void schedule_ll_run_tasks(void)
 
 			if (state == SOF_TASK_STATE_COMPLETED) {
 				task->state = SOF_TASK_STATE_COMPLETED;
-				list_item_del(&task->list);
+				sys_dlist_remove(&task->list);
 			} else if (task->state == SOF_TASK_STATE_RUNNING) {
 				task->state = SOF_TASK_STATE_QUEUED;
 			}
@@ -99,7 +99,7 @@ static int schedule_ll_task(void *data, struct task *task, uint64_t start,
 		return 0;
 
 	/* add task to list */
-	list_item_prepend(&task->list, &sched_list);
+	sys_dlist_prepend(&sched_list, &task->list);
 	task->state = SOF_TASK_STATE_QUEUED;
 	task->start = 0;
 
@@ -118,7 +118,7 @@ static int schedule_ll_task_cancel(void *data, struct task *task)
 {
 	if (task->state == SOF_TASK_STATE_QUEUED ||
 	    task->state == SOF_TASK_STATE_RUNNING)
-		list_item_del(&task->list);
+		sys_dlist_remove(&task->list);
 
 	/* delete task */
 	task->state = SOF_TASK_STATE_CANCEL;
@@ -131,7 +131,7 @@ static int schedule_ll_task_free(void *data, struct task *task)
 {
 	if (task->state == SOF_TASK_STATE_QUEUED ||
 	    task->state == SOF_TASK_STATE_RUNNING)
-		list_item_del(&task->list);
+		sys_dlist_remove(&task->list);
 
 	task->state = SOF_TASK_STATE_FREE;
 
@@ -163,7 +163,7 @@ int scheduler_init_ll(struct ll_schedule_domain *domain)
 {
 	LOG_INF("ll_scheduler_init()");
 
-	list_init(&sched_list);
+	sys_dlist_init(&sched_list);
 	scheduler_init(SOF_SCHEDULE_LL_TIMER, &schedule_ll_ops, NULL);
 
 	return 0;

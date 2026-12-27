@@ -23,7 +23,7 @@
 #include <sof/ipc/common.h>
 #include <sof/ipc/topology.h>
 #include <sof/lib/uuid.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <sof/schedule/dp_schedule.h>
 #include <sof/schedule/ll_schedule.h>
 #include <sof/schedule/schedule.h>
@@ -140,9 +140,9 @@ void pipeline_disconnect(struct comp_dev *comp, struct comp_buffer *buffer, int 
 /* call ctx->comp_func for the components bound to @current in direction @dir */
 int pipeline_for_each_comp(struct comp_dev *current, struct pipeline_walk_context *ctx, int dir)
 {
-	struct list_item *clist;
+	sys_dnode_t *clist;
 
-	list_for_item(clist, comp_buffer_list(current, dir)) {
+	SYS_DLIST_FOR_EACH_NODE(comp_buffer_list(current, dir), clist) {
 		struct comp_buffer *buffer = buffer_from_list(clist, dir);
 		struct comp_dev *buffer_comp;
 		int err = 0;
@@ -316,11 +316,12 @@ struct comp_dev *pipeline_get_dai_comp_latency(uint32_t pipeline_id, uint32_t *l
 		    input_data / in_cfg.ibs > output_data / out_cfg.obs)
 			*latency += input_data / in_cfg.ibs - output_data / out_cfg.obs;
 
-		if (list_is_empty(&ipc_sink->cd->bsink_list))
+		if (sys_dlist_is_empty(&ipc_sink->cd->bsink_list))
 			return dev_comp_type(ipc_sink->cd) == SOF_COMP_DAI ? ipc_sink->cd : NULL;
 
-		buffer = buffer_from_list(comp_buffer_list(ipc_sink->cd, PPL_DIR_DOWNSTREAM)->next,
-					  PPL_DIR_DOWNSTREAM);
+		buffer = buffer_from_list(
+			sys_dlist_peek_head(comp_buffer_list(ipc_sink->cd, PPL_DIR_DOWNSTREAM)),
+			PPL_DIR_DOWNSTREAM);
 		source = buffer_get_comp(buffer, PPL_DIR_DOWNSTREAM);
 		if (!source || !source->pipeline)
 			return NULL;
@@ -399,20 +400,20 @@ void pipeline_comp_trigger_sched_comp(struct pipeline *p, struct comp_dev *comp,
 	     dev_comp_id(p->sink_comp) != dev_comp_id(comp)))
 		return;
 
-	list_item_append(&p->list, &ctx->pipelines);
+	sys_dlist_append(&ctx->pipelines, &p->list);
 }
 
 /* defer the trigger to the trigger task of the triggered pipelines */
 void pipeline_schedule_triggered(struct pipeline_walk_context *ctx, int cmd)
 {
 	struct pipeline_data *ppl_data = ctx->comp_data;
-	struct list_item *tlist;
+	sys_dnode_t *tlist;
 	struct pipeline *p;
 	uint32_t flags;
 
 	irq_local_disable(flags);
 
-	list_for_item(tlist, &ctx->pipelines) {
+	SYS_DLIST_FOR_EACH_NODE(&ctx->pipelines, tlist) {
 		p = container_of(tlist, struct pipeline, list);
 
 		switch (cmd) {
@@ -525,7 +526,7 @@ static int pipeline_trigger_list(struct pipeline *p, struct comp_dev *host, int 
 	};
 	int ret;
 
-	list_init(&walk_ctx.pipelines);
+	sys_dlist_init(&walk_ctx.pipelines);
 
 	ret = walk_ctx.comp_func(host, NULL, &walk_ctx, host->direction);
 	if (ret < 0)
@@ -533,11 +534,11 @@ static int pipeline_trigger_list(struct pipeline *p, struct comp_dev *host, int 
 
 	if (cmd == COMP_TRIGGER_PRE_START) {
 		struct pipeline *current, *upstream = NULL;
-		struct list_item *list;
+		sys_dnode_t *list;
 
 		/* link the pipelines in stream order for scheduling */
-		list_for_item(list, &walk_ctx.pipelines) {
-			current = list_item(list, struct pipeline, list);
+		SYS_DLIST_FOR_EACH_NODE(&walk_ctx.pipelines, list) {
+			current = CONTAINER_OF(list, struct pipeline, list);
 			if (current->sched_comp->direction == SOF_IPC_STREAM_PLAYBACK) {
 				current->sched_prev = upstream;
 				if (upstream)
@@ -562,14 +563,14 @@ static void pipeline_trigger_xrun(struct pipeline *p, struct comp_dev **host)
 	for (;;) {
 		int dir = (*host)->direction == PPL_DIR_DOWNSTREAM ? PPL_DIR_UPSTREAM :
 								      PPL_DIR_DOWNSTREAM;
-		struct list_item *buffer_list = comp_buffer_list(*host, dir);
-		struct list_item *clist;
+		sys_dlist_t *buffer_list = comp_buffer_list(*host, dir);
+		sys_dnode_t *clist;
 		bool found = false;
 
-		if (list_is_empty(buffer_list))
+		if (sys_dlist_is_empty(buffer_list))
 			return;
 
-		list_for_item(clist, buffer_list) {
+		SYS_DLIST_FOR_EACH_NODE(buffer_list, clist) {
 			struct comp_buffer *buffer = buffer_from_list(clist, dir);
 			struct comp_dev *buffer_comp = buffer_get_comp(buffer, dir);
 
@@ -695,7 +696,7 @@ int pipeline_trigger_run(struct pipeline *p, struct comp_dev *host, int cmd)
 	};
 	int ret;
 
-	list_init(&walk_ctx.pipelines);
+	sys_dlist_init(&walk_ctx.pipelines);
 	p->trigger.aborted = false;
 
 	if (p->xrun_bytes) {
@@ -717,7 +718,7 @@ int pipeline_trigger_run(struct pipeline *p, struct comp_dev *host, int cmd)
 		data.cmd = COMP_TRIGGER_RELEASE;
 
 	if (data.cmd != cmd) {
-		list_init(&walk_ctx.pipelines);
+		sys_dlist_init(&walk_ctx.pipelines);
 		ret = walk_ctx.comp_func(host, NULL, &walk_ctx, host->direction);
 		if (ret == PPL_STATUS_PATH_STOP)
 			ret = 0;

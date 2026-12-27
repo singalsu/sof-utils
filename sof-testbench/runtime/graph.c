@@ -23,7 +23,7 @@
 #include <sof/ipc/msg.h>
 #include <sof/ipc/topology.h>
 #include <sof/lib/cpu.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <sof/schedule/ll_schedule.h>
 #include <ipc/stream.h>
 #include <ipc4/base-config.h>
@@ -50,9 +50,9 @@ LOG_MODULE_DECLARE(ipc, CONFIG_SOF_LOG_LEVEL);
 struct ipc_comp_dev *ipc_get_comp_dev(struct ipc *ipc, uint16_t type, uint32_t id)
 {
 	struct ipc_comp_dev *icd;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 
-	list_for_item(clist, &ipc->comp_list) {
+	SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 		icd = container_of(clist, struct ipc_comp_dev, list);
 		if (icd->id == id && (type == icd->type || type == COMP_TYPE_ANY))
 			return icd;
@@ -79,9 +79,9 @@ struct ipc_comp_dev *ipc_get_comp_by_ppl_id(struct ipc *ipc, uint16_t type, uint
 					    uint32_t ignore_remote)
 {
 	struct ipc_comp_dev *icd;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 
-	list_for_item(clist, &ipc->comp_list) {
+	SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 		icd = container_of(clist, struct ipc_comp_dev, list);
 		if (icd->type != type)
 			continue;
@@ -99,23 +99,23 @@ struct ipc_comp_dev *ipc_get_comp_by_ppl_id(struct ipc *ipc, uint16_t type, uint
 struct ipc_comp_dev *ipc_get_ppl_comp(struct ipc *ipc, uint32_t pipeline_id, int dir)
 {
 	struct ipc_comp_dev *next_ppl_icd = NULL;
-	struct list_item *clist, *blist;
+	sys_dnode_t *clist, *blist;
 	struct comp_buffer *buffer;
 	struct comp_dev *buff_comp;
 	struct ipc_comp_dev *icd;
 
-	list_for_item(clist, &ipc->comp_list) {
+	SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 		icd = container_of(clist, struct ipc_comp_dev, list);
 		if (icd->type != COMP_TYPE_COMPONENT || dev_comp_pipe_id(icd->cd) != pipeline_id)
 			continue;
 
-		struct list_item *buffer_list = comp_buffer_list(icd->cd, dir);
+		sys_dlist_t *buffer_list = comp_buffer_list(icd->cd, dir);
 		bool last_in_pipeline = true;
 
-		if (list_is_empty(buffer_list))
+		if (sys_dlist_is_empty(buffer_list))
 			return icd;
 
-		list_for_item(blist, buffer_list) {
+		SYS_DLIST_FOR_EACH_NODE(buffer_list, blist) {
 			buffer = buffer_from_list(blist, dir);
 			buff_comp = buffer_get_comp(buffer, dir);
 			if (buff_comp && dev_comp_pipe_id(buff_comp) == pipeline_id)
@@ -160,7 +160,7 @@ struct ipc_msg *ipc_msg_w_ext_init(struct k_heap *heap, uint32_t header, uint32_
 	msg->header = header;
 	msg->extension = extension;
 	msg->tx_size = size;
-	list_init(&msg->list);
+	sys_dnode_init(&msg->list);
 
 	return msg;
 }
@@ -294,21 +294,21 @@ static void comp_update_params(uint32_t flag, struct sof_ipc_stream_params *para
 /* apply @params to the buffers of @dev, except the parameters in @flag */
 int comp_verify_params(struct comp_dev *dev, uint32_t flag, struct sof_ipc_stream_params *params)
 {
-	struct list_item *source_list = comp_buffer_list(dev, PPL_DIR_UPSTREAM);
-	struct list_item *sink_list = comp_buffer_list(dev, PPL_DIR_DOWNSTREAM);
+	sys_dlist_t *source_list = comp_buffer_list(dev, PPL_DIR_UPSTREAM);
+	sys_dlist_t *sink_list = comp_buffer_list(dev, PPL_DIR_DOWNSTREAM);
 	struct comp_buffer *buf;
 
 	if (!params)
 		return -EINVAL;
 
-	if (list_is_empty(source_list) != list_is_empty(sink_list)) {
+	if (sys_dlist_is_empty(source_list) != sys_dlist_is_empty(sink_list)) {
 		/* a component at an end of the stream */
-		buf = list_is_empty(sink_list) ? comp_dev_get_first_data_producer(dev) :
+		buf = sys_dlist_is_empty(sink_list) ? comp_dev_get_first_data_producer(dev) :
 						 comp_dev_get_first_data_consumer(dev);
 		comp_update_params(flag, params, buf);
 		buffer_set_params(buf, params, BUFFER_UPDATE_FORCE);
 		component_set_nearest_period_frames(dev, audio_stream_get_rate(&buf->stream));
-	} else if (!list_is_empty(source_list)) {
+	} else if (!sys_dlist_is_empty(source_list)) {
 		if (dev->direction == PPL_DIR_DOWNSTREAM) {
 			comp_dev_for_each_consumer(dev, buf) {
 				comp_update_params(flag, params, buf);
@@ -390,7 +390,7 @@ int tb_graph_pipeline_new(const struct ipc4_pipeline_create *desc)
 	ipc_pipe->type = COMP_TYPE_PIPELINE;
 	ipc_pipe->id = desc->primary.r.instance_id;
 	ipc_pipe->core = desc->extension.r.core_id;
-	list_item_append(&ipc_pipe->list, &ipc->comp_list);
+	sys_dlist_append(&ipc->comp_list, &ipc_pipe->list);
 
 	return IPC4_SUCCESS;
 }
@@ -400,10 +400,10 @@ static int tb_pipeline_modules_free(uint32_t pipeline_id)
 {
 	struct ipc *ipc = ipc_get();
 	struct ipc_comp_dev *icd;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 
 	/* a rejected deletion leaves the pipeline as it is */
-	list_for_item(clist, &ipc->comp_list) {
+	SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 		icd = container_of(clist, struct ipc_comp_dev, list);
 		if (icd->type == COMP_TYPE_COMPONENT && dev_comp_pipe_id(icd->cd) == pipeline_id &&
 		    icd->cd->state != COMP_STATE_READY)
@@ -448,7 +448,7 @@ int tb_graph_pipeline_free(uint32_t pipeline_id)
 		return ret;
 
 	pipe = ipc_pipe->pipeline;
-	list_item_del(&ipc_pipe->list);
+	sys_dlist_remove(&ipc_pipe->list);
 	rfree(ipc_pipe);
 
 	return pipeline_free(pipe) < 0 ? IPC4_INVALID_RESOURCE_STATE : IPC4_SUCCESS;
@@ -459,13 +459,13 @@ static int tb_pipeline_update_direction(uint32_t pipeline_id)
 {
 	struct ipc *ipc = ipc_get();
 	struct ipc_comp_dev *icd;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 	struct comp_dev *src;
 
-	list_for_item(clist, &ipc->comp_list) {
+	SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 		icd = container_of(clist, struct ipc_comp_dev, list);
 		if (icd->type != COMP_TYPE_COMPONENT || dev_comp_pipe_id(icd->cd) != pipeline_id ||
-		    icd->cd->direction_set || list_is_empty(&icd->cd->bsource_list))
+		    icd->cd->direction_set || sys_dlist_is_empty(&icd->cd->bsource_list))
 			continue;
 
 		src = comp_buffer_get_source_component(comp_dev_get_first_data_producer(icd->cd));
@@ -754,8 +754,8 @@ int tb_graph_module_new(const struct ipc4_module_init_instance *init,
 	if (!dev)
 		return IPC4_MOD_NOT_INITIALIZED;
 
-	list_init(&dev->bsource_list);
-	list_init(&dev->bsink_list);
+	sys_dlist_init(&dev->bsource_list);
+	sys_dlist_init(&dev->bsink_list);
 
 	icd = rzalloc(SOF_MEM_FLAG_USER, sizeof(*icd));
 	if (!icd) {
@@ -767,7 +767,7 @@ int tb_graph_module_new(const struct ipc4_module_init_instance *init,
 	icd->type = COMP_TYPE_COMPONENT;
 	icd->core = config.core;
 	icd->id = comp_id;
-	list_item_append(&icd->list, &ipc->comp_list);
+	sys_dlist_append(&ipc->comp_list, &icd->list);
 
 	comp_update_ibs_obs_cpc(dev);
 
@@ -779,7 +779,7 @@ int tb_graph_module_free(uint32_t comp_id)
 	struct ipc *ipc = ipc_get();
 	struct comp_buffer *buffer, *safe;
 	struct ipc_comp_dev *icd;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 	struct comp_dev *cd;
 
 	icd = ipc_get_comp_by_id(ipc, comp_id);
@@ -800,7 +800,7 @@ int tb_graph_module_free(uint32_t comp_id)
 		comp_buffer_reset_source_list(buffer);
 	}
 
-	list_for_item(clist, &ipc->comp_list) {
+	SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 		struct ipc_comp_dev *ppl_icd = container_of(clist, struct ipc_comp_dev, list);
 		struct pipeline *p = ppl_icd->pipeline;
 
@@ -814,7 +814,7 @@ int tb_graph_module_free(uint32_t comp_id)
 			p->sched_comp = NULL;
 	}
 
-	list_item_del(&icd->list);
+	sys_dlist_remove(&icd->list);
 	rfree(icd);
 	comp_free(cd);
 

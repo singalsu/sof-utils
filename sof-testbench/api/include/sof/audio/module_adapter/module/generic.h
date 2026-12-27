@@ -18,7 +18,7 @@
 #ifndef __SOF_AUDIO_MODULE_GENERIC__
 #define __SOF_AUDIO_MODULE_GENERIC__
 
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <sof/ut.h>
 #include <sof/audio/component.h>
 #include <sof/audio/sink_api.h>
@@ -119,7 +119,7 @@ struct module_param {
  * Testbench-only: module_resources.list (SOF keeps them in an objpool)
  */
 struct module_resources {
-	struct list_item list;	/* the memory and data blob handlers, see runtime/module.c */
+	sys_dlist_t list;	/* the memory and data blob handlers, see runtime/module.c */
 	size_t heap_usage;
 	size_t heap_high_water_mark;
 	struct mod_alloc_ctx *alloc;
@@ -340,7 +340,7 @@ static inline struct ipc_msg *mod_ipc_msg_w_ext_init(struct processing_module *m
 	msg->header = header;
 	msg->extension = extension;
 	msg->tx_size = size;
-	list_init(&msg->list);
+	sys_dnode_init(&msg->list);
 
 	return msg;
 }

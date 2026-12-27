@@ -13,18 +13,18 @@
 #include <errno.h>
 #include <string.h>
 #include <ipc/topology.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <sof/ipc/topology.h>
 #include <kernel/header.h>
 #include <tplg_parser/topology.h>
 
 /* parse and save the PCM information */
-int tplg_parse_pcm(struct tplg_context *ctx, struct list_item *widget_list,
-		   struct list_item *pcm_list)
+int tplg_parse_pcm(struct tplg_context *ctx, sys_dlist_t *widget_list,
+		   sys_dlist_t *pcm_list)
 {
 	struct tplg_pcm_info *pcm_info;
 	struct snd_soc_tplg_pcm *pcm;
-	struct list_item *item;
+	sys_dnode_t *item;
 
 	pcm_info = calloc(sizeof(struct tplg_pcm_info), 1);
 	if (!pcm_info)
@@ -41,7 +41,7 @@ int tplg_parse_pcm(struct tplg_context *ctx, struct list_item *widget_list,
 	pcm_info->id = pcm->pcm_id;
 
 	/* look up from the widget list and populate the PCM info */
-	list_for_item(item, widget_list) {
+	SYS_DLIST_FOR_EACH_NODE(widget_list, item) {
 		struct tplg_comp_info *comp_info = container_of(item, struct tplg_comp_info, item);
 
 		if (!strcmp(pcm->caps[0].name, comp_info->stream_name) &&
@@ -60,7 +60,7 @@ int tplg_parse_pcm(struct tplg_context *ctx, struct list_item *widget_list,
 		}
 	}
 
-	list_item_append(&pcm_info->item, pcm_list);
+	sys_dlist_append(pcm_list, &pcm_info->item);
 
 	return 0;
 }

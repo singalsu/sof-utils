@@ -32,7 +32,7 @@
 #include <sof/ipc/msg.h>
 #include <sof/ipc/topology.h>
 #include <sof/lib/uuid.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <ipc/topology.h>
 #include <ipc4/error_status.h>
 #include <ipc4/handler.h>
@@ -94,8 +94,8 @@ int ipc_init(struct sof *sof)
 		return -ENOMEM;
 	}
 
-	list_init(&ipc->msg_list);
-	list_init(&ipc->comp_list);
+	sys_dlist_init(&ipc->msg_list);
+	sys_dlist_init(&ipc->comp_list);
 	sof->ipc = ipc;
 
 	return 0;
@@ -106,7 +106,7 @@ void host_ipc_free(struct sof *sof)
 	struct ipc *ipc = sof->ipc;
 
 	/* drop the messages that were never sent */
-	while (!list_is_empty(&ipc->msg_list))
+	while (!sys_dlist_is_empty(&ipc->msg_list))
 		ipc_send_queued_msg();
 
 	rfree(ipc->comp_data);
@@ -131,8 +131,8 @@ void z_impl_ipc_msg_send(struct ipc_msg *msg, void *data, bool high_priority)
 		memcpy(msg->tx_data, data, msg->tx_size);
 
 	/* critical notifications are sent right away */
-	if (!high_priority && list_is_empty(&msg->list))
-		list_item_append(&msg->list, &ipc->msg_list);
+	if (!high_priority && !sys_dnode_is_linked(&msg->list))
+		sys_dlist_append(&ipc->msg_list, &msg->list);
 
 	tb_msg_list_unlock();
 }
@@ -140,7 +140,8 @@ void z_impl_ipc_msg_send(struct ipc_msg *msg, void *data, bool high_priority)
 void z_impl_ipc_msg_list_remove(struct ipc_msg *msg)
 {
 	tb_msg_list_lock();
-	list_item_del(&msg->list);
+	if (sys_dnode_is_linked(&msg->list))
+		sys_dlist_remove(&msg->list);
 	tb_msg_list_unlock();
 }
 
@@ -150,9 +151,9 @@ void ipc_send_queued_msg(void)
 	struct ipc_msg *msg = NULL;
 
 	tb_msg_list_lock();
-	if (!list_is_empty(&ipc->msg_list)) {
-		msg = list_first_item(&ipc->msg_list, struct ipc_msg, list);
-		list_item_del(&msg->list);
+	if (!sys_dlist_is_empty(&ipc->msg_list)) {
+		msg = CONTAINER_OF(sys_dlist_peek_head(&ipc->msg_list), struct ipc_msg, list);
+		sys_dlist_remove(&msg->list);
 	}
 	tb_msg_list_unlock();
 
@@ -229,9 +230,9 @@ static const struct comp_driver *tb_ipc_get_drv(const void *uuid)
 {
 	struct comp_driver_list *drivers = comp_drivers_get();
 	struct comp_driver_info *info;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 
-	list_for_item(clist, &drivers->list) {
+	SYS_DLIST_FOR_EACH_NODE(&drivers->list, clist) {
 		info = container_of(clist, struct comp_driver_info, list);
 		if (!memcmp(info->drv->uid, uuid, UUID_SIZE))
 			return info->drv;

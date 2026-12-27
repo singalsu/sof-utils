@@ -185,7 +185,7 @@ bool tb_schedule_pipeline_check_state(struct testbench_prm *tp)
 	tb_gettime(&td0);
 	tb_getcycles(&cycles0);
 
-	if (!sof_get() || !sof_get()->ipc || !list_is_empty(&sof_get()->ipc->comp_list))
+	if (!sof_get() || !sof_get()->ipc || !sys_dlist_is_empty(&sof_get()->ipc->comp_list))
 		schedule_ll_run_tasks();
 
 	tb_getcycles(&cycles1);
@@ -213,14 +213,14 @@ void tb_free(struct sof *sof)
 {
 	struct schedule_data *sch;
 	struct schedulers **schedulers;
-	struct list_item *slist, *_slist;
+	sys_dnode_t *slist, *_slist;
 
 	/* free all scheduler data */
 	schedule_free();
 	schedulers = arch_schedulers_get();
-	list_for_item_safe(slist, _slist, &(*schedulers)->list) {
+	SYS_DLIST_FOR_EACH_NODE_SAFE(&(*schedulers)->list, slist, _slist) {
 		sch = container_of(slist, struct schedule_data, list);
-		list_item_del(slist);
+		sys_dlist_remove(slist);
 		free(sch);
 	}
 	free(*arch_schedulers_get());

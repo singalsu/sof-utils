@@ -8,7 +8,7 @@
 #include <sof/audio/module_adapter/module/generic.h>
 #include <sof/ipc/common.h>
 #include <sof/ipc/topology.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <tplg_parser/topology.h>
 
 #include "testbench/trace.h"
@@ -704,10 +704,10 @@ static void test_pipeline_stats(struct testbench_prm *tp, long long delta_t,
 				if (!mt->active)
 					continue;
 
-				if (tp->widget_list.next) {
-					struct list_item *it;
+				if (tp->widget_list.head) {
+					sys_dnode_t *it;
 
-					list_for_item(it, &tp->widget_list) {
+					SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, it) {
 						struct tplg_comp_info *ci =
 							container_of(it, struct tplg_comp_info, item);
 						uint32_t cid = (uint32_t)IPC4_COMP_ID(ci->module_id,
@@ -822,10 +822,10 @@ static void test_pipeline_stats(struct testbench_prm *tp, long long delta_t,
 						char bud_col[32];
 						char io_col[32];
 
-						if (tp->widget_list.next) {
-							struct list_item *it;
+						if (tp->widget_list.head) {
+							sys_dnode_t *it;
 
-							list_for_item(it, &tp->widget_list) {
+							SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, it) {
 								struct tplg_comp_info *ci =
 									container_of(it, struct tplg_comp_info, item);
 								uint32_t cid = (uint32_t)IPC4_COMP_ID(
@@ -1032,10 +1032,10 @@ int main(int argc, char **argv)
 	if (!tp)
 		return EXIT_FAILURE;
 
-	list_init(&tp->widget_list);
-	list_init(&tp->route_list);
-	list_init(&tp->pcm_list);
-	list_init(&tp->pipeline_list);
+	sys_dlist_init(&tp->widget_list);
+	sys_dlist_init(&tp->route_list);
+	sys_dlist_init(&tp->pcm_list);
+	sys_dlist_init(&tp->pipeline_list);
 	for (i = 0; i < TB_MAX_INPUT_FILE_NUM; i++)
 		tp->fr[i].id = -1;
 	for (i = 0; i < TB_MAX_OUTPUT_FILE_NUM; i++)

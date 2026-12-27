@@ -14,7 +14,7 @@
 #include <string.h>
 #include <ipc/topology.h>
 #include <sof/lib/uuid.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <sof/ipc/topology.h>
 #include <kernel/header.h>
 #include <tplg_parser/topology.h>
@@ -85,12 +85,12 @@ int tplg_create_graph(struct tplg_context *ctx, int count, int pipeline_id,
 }
 
 /* parse and save the route information for IPC4 */
-int tplg_parse_graph(struct tplg_context *ctx, struct list_item *widget_list,
-		     struct list_item *route_list)
+int tplg_parse_graph(struct tplg_context *ctx, sys_dlist_t *widget_list,
+		     sys_dlist_t *route_list)
 {
 	struct snd_soc_tplg_dapm_graph_elem *graph_elem;
 	struct tplg_route_info *route;
-	struct list_item *item;
+	sys_dnode_t *item;
 
 	route = calloc(sizeof(struct tplg_route_info), 1);
 	if (!route)
@@ -99,7 +99,7 @@ int tplg_parse_graph(struct tplg_context *ctx, struct list_item *widget_list,
 	graph_elem = tplg_get_graph(ctx);
 
 	/* look up from the widget list and populate the route info */
-	list_for_item(item, widget_list) {
+	SYS_DLIST_FOR_EACH_NODE(widget_list, item) {
 		struct tplg_comp_info *comp_info = container_of(item, struct tplg_comp_info, item);
 
 		if (!strcmp(comp_info->name, graph_elem->source))
@@ -116,7 +116,7 @@ int tplg_parse_graph(struct tplg_context *ctx, struct list_item *widget_list,
 		return -EINVAL;
 	}
 
-	list_item_append(&route->item, route_list);
+	sys_dlist_append(route_list, &route->item);
 
 	tplg_debug("loading route %s -> %s\n", route->source->name, route->sink->name);
 

@@ -30,7 +30,7 @@
 #include <sof/ipc/topology.h>
 #include <sof/ipc/common.h>
 #include <sof/lib/cpu.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <platform/lib/ll_schedule.h>
 #include <platform/lib/telemetry_sched.h>
 #include <ipc4/header.h>
@@ -341,21 +341,21 @@ void tb_remote_record_output_samples_s32(const int32_t *samples, size_t count,
 
 static struct tplg_comp_info *find_comp_info_by_ipc_id(struct testbench_prm *tp, uint32_t ipc_id)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	int i;
 
 	if (!tp)
 		return NULL;
 
-	if (tp->widget_list.next) {
-		list_for_item(item, &tp->widget_list) {
+	if (tp->widget_list.head) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 			struct tplg_comp_info *ci = container_of(item, struct tplg_comp_info, item);
 			uint32_t cid = (uint32_t)IPC4_COMP_ID(ci->module_id, ci->instance_id);
 
 			if (cid == ipc_id)
 				return ci;
 		}
-		list_for_item(item, &tp->widget_list) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 			struct tplg_comp_info *ci = container_of(item, struct tplg_comp_info, item);
 
 			if ((uint32_t)ci->id == ipc_id)
@@ -390,15 +390,15 @@ static uint32_t g_num_cached_widget_names;
 
 static void cache_active_widget_names(struct testbench_prm *tp)
 {
-	struct list_item *item;
+	sys_dnode_t *item;
 	int i;
 
 	if (!tp)
 		return;
 
-	if (tp->widget_list.next && !list_is_empty(&tp->widget_list)) {
+	if (tp->widget_list.head && !sys_dlist_is_empty(&tp->widget_list)) {
 		g_num_cached_widget_names = 0;
-		list_for_item(item, &tp->widget_list) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 			struct tplg_comp_info *ci = container_of(item, struct tplg_comp_info, item);
 			uint32_t cid = (uint32_t)IPC4_COMP_ID(ci->module_id, ci->instance_id);
 
@@ -541,10 +541,10 @@ static uint32_t build_modules_info_tlv(struct testbench_prm *tp, uint8_t *out, u
 	memcpy(seen_names[count], "basefw", 6);
 	count++;
 
-	if (tp && tp->widget_list.next) {
-		struct list_item *item;
+	if (tp && tp->widget_list.head) {
+		sys_dnode_t *item;
 
-		list_for_item(item, &tp->widget_list) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 			struct tplg_comp_info *ci = container_of(item, struct tplg_comp_info, item);
 			uint32_t mid = (uint32_t)ci->module_id;
 			bool dup = false;
@@ -841,7 +841,7 @@ static uint32_t build_ext_perf_tlv(struct testbench_prm *tp, uint8_t *out, uint3
 	 * Also populates g_win3_perf for Window 3 reads.
 	 */
 	struct ipc *ipc = sof_get() ? sof_get()->ipc : NULL;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 	uint32_t count = 0;
 	uint32_t max_items = (cap > 4) ? ((cap - 4) / sizeof(struct perf_data_item_comp_wire)) : 0;
 	struct perf_data_item_comp_wire *items = (struct perf_data_item_comp_wire *)(out + 4);
@@ -899,7 +899,7 @@ static uint32_t build_ext_perf_tlv(struct testbench_prm *tp, uint8_t *out, uint3
 
 	/* 2. Per-component items from active SOF components & real telemetry */
 	if (ipc) {
-		list_for_item(clist, &ipc->comp_list) {
+		SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 			struct ipc_comp_dev *icd = container_of(clist, struct ipc_comp_dev, list);
 
 			if (icd->type != COMP_TYPE_COMPONENT || !icd->cd)
@@ -1009,7 +1009,7 @@ static void refresh_emulated_windows(struct testbench_prm *tp)
 {
 	struct host_sched_telemetry *st = host_telem_get();
 	struct ipc *ipc = sof_get() ? sof_get()->ipc : NULL;
-	struct list_item *clist;
+	sys_dnode_t *clist;
 	int c, i;
 
 	/* Window 0: FW Regs */
@@ -1073,7 +1073,7 @@ static void refresh_emulated_windows(struct testbench_prm *tp)
 	}
 
 	if (ipc) {
-		list_for_item(clist, &ipc->comp_list) {
+		SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 			struct ipc_comp_dev *icd = container_of(clist, struct ipc_comp_dev, list);
 
 			if (icd->type == COMP_TYPE_COMPONENT && icd->cd) {
@@ -1383,7 +1383,7 @@ void tb_remote_tick_begin(struct testbench_prm *tp)
 	g_tp = tp;
 
 	while ((g_dsp_paused || (!tp->tplg_file && sof_get() && sof_get()->ipc &&
-				 list_is_empty(&sof_get()->ipc->comp_list))) &&
+				 sys_dlist_is_empty(&sof_get()->ipc->comp_list))) &&
 	       g_step_ticks_remaining <= 0 && !g_quit_requested && g_srv_running)
 		pthread_cond_wait(&g_tb_cond, &g_tb_lock);
 
@@ -1572,7 +1572,7 @@ static void remote_unload_active_topology(struct testbench_prm *tp)
 		return;
 
 	if (tp->tplg_file ||
-	    (sof_get() && sof_get()->ipc && !list_is_empty(&sof_get()->ipc->comp_list))) {
+	    (sof_get() && sof_get()->ipc && !sys_dlist_is_empty(&sof_get()->ipc->comp_list))) {
 		cache_active_widget_names(tp);
 		tb_set_reset_state(tp);
 		tb_free_all_pipelines(tp);
@@ -2150,7 +2150,7 @@ static size_t handle_remote_run_ipc(struct testbench_prm *tp, const char *args_s
 		tb_gettime(&t0);
 		tb_getcycles(&c0);
 		if (sof_get() && sof_get()->ipc &&
-		    !list_is_empty(&sof_get()->ipc->comp_list))
+		    !sys_dlist_is_empty(&sof_get()->ipc->comp_list))
 			schedule_ll_run_tasks();
 		tb_getcycles(&c1);
 		tb_gettime(&t1);
@@ -2406,10 +2406,10 @@ static size_t handle_remote_run_test(struct testbench_prm *tp, const char *args_
 					"LL worker thread created for DSP core %d (host CPU %d)\n",
 					i, i);
 	}
-	if (tp->widget_list.next) {
-		struct list_item *item;
+	if (tp->widget_list.head) {
+		sys_dnode_t *item;
 
-		list_for_item(item, &tp->widget_list) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 			struct tplg_comp_info *ci = container_of(item, struct tplg_comp_info, item);
 
 			if (off + 160 >= out_cap)
@@ -2743,11 +2743,11 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 		struct ipc *ipc = sof_get() ? sof_get()->ipc : NULL;
 
 		if (ipc) {
-			struct list_item *clist;
+			sys_dnode_t *clist;
 
 			off += snprintf(out_buf + off, out_cap - off,
 					"=== Active IPC Pipelines & Components ===\n");
-			list_for_item(clist, &ipc->comp_list) {
+			SYS_DLIST_FOR_EACH_NODE(&ipc->comp_list, clist) {
 				struct ipc_comp_dev *icd =
 					container_of(clist, struct ipc_comp_dev, list);
 
@@ -2778,10 +2778,10 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 		}
 		off += snprintf(out_buf + off, out_cap - off,
 				"=== Loaded Topology Widgets & Pipelines ===\n");
-		if (g_tp && g_tp->widget_list.next) {
-			struct list_item *item;
+		if (g_tp && g_tp->widget_list.head) {
+			sys_dnode_t *item;
 
-			list_for_item(item, &g_tp->widget_list) {
+			SYS_DLIST_FOR_EACH_NODE(&g_tp->widget_list, item) {
 				struct tplg_comp_info *ci =
 					container_of(item, struct tplg_comp_info, item);
 
@@ -2945,10 +2945,10 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 			init_payload.base_cfg.audio_fmt.s_type = 0;
 			init_payload.uuid = (mid == 3) ? mixout_uuid : mixin_uuid;
 
-			if (g_tp && g_tp->widget_list.next) {
-				struct list_item *it;
+			if (g_tp && g_tp->widget_list.head) {
+				sys_dnode_t *it;
 
-				list_for_item(it, &g_tp->widget_list) {
+				SYS_DLIST_FOR_EACH_NODE(&g_tp->widget_list, it) {
 					struct tplg_comp_info *ci =
 						container_of(it, struct tplg_comp_info, item);
 					if ((uint32_t)ci->module_id == mid) {
@@ -3769,10 +3769,10 @@ static int execute_tb_shell_cmd(const char *cmd, char *out_buf, size_t out_cap)
 						c, g_dsp_paused ? "SUSPENDED" : "RUNNING",
 						g_core_ticks[c].count);
 		}
-		if (g_tp && g_tp->widget_list.next) {
-			struct list_item *item;
+		if (g_tp && g_tp->widget_list.head) {
+			sys_dnode_t *item;
 
-			list_for_item(item, &g_tp->widget_list) {
+			SYS_DLIST_FOR_EACH_NODE(&g_tp->widget_list, item) {
 				struct tplg_comp_info *ci =
 					container_of(item, struct tplg_comp_info, item);
 
@@ -4345,9 +4345,9 @@ static int handle_probe_ctl(int sock, uint32_t req_id, const uint8_t *req_buf, u
 	if ((preq->op == SOF_PROBE_OP_INFO_AVAILABLE || preq->op == SOF_PROBE_OP_INFO_ACTIVE) &&
 	    sof_get() && sof_get()->ipc) {
 		struct host_sched_telemetry *st = host_telem_get();
-		struct list_item *clist;
+		sys_dnode_t *clist;
 
-		list_for_item(clist, &sof_get()->ipc->comp_list) {
+		SYS_DLIST_FOR_EACH_NODE(&sof_get()->ipc->comp_list, clist) {
 			struct ipc_comp_dev *icd = container_of(clist, struct ipc_comp_dev, list);
 			struct host_mod_telem *mt = NULL;
 			uint32_t i;
@@ -4534,10 +4534,10 @@ static uint32_t collect_tb_pcm_nodes(struct testbench_prm *tp,
 	uint32_t n_devs = 0;
 	const char *state_str = g_dsp_paused ? "PAUSED" : "RUNNING";
 
-	if (tp && tp->pcm_list.next && !list_is_empty(&tp->pcm_list)) {
-		struct list_item *item;
+	if (tp && tp->pcm_list.head && !sys_dlist_is_empty(&tp->pcm_list)) {
+		sys_dnode_t *item;
 
-		list_for_item(item, &tp->pcm_list) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->pcm_list, item) {
 			struct tplg_pcm_info *pi = container_of(item, struct tplg_pcm_info, item);
 			bool has_pb = pi->playback_host || pi->playback_pipeline_list.count > 0;
 			bool has_cp = pi->capture_host || pi->capture_pipeline_list.count > 0;
@@ -4922,10 +4922,10 @@ static int handle_dapm_graph(int sock, uint32_t req_id, const uint8_t *req_buf, 
 		base_tplg = slash ? (slash + 1) : g_tp->tplg_file;
 	}
 
-	if (g_tp && g_tp->widget_list.next && !list_is_empty(&g_tp->widget_list)) {
-		struct list_item *item;
+	if (g_tp && g_tp->widget_list.head && !sys_dlist_is_empty(&g_tp->widget_list)) {
+		sys_dnode_t *item;
 
-		list_for_item(item, &g_tp->widget_list) {
+		SYS_DLIST_FOR_EACH_NODE(&g_tp->widget_list, item) {
 			struct tplg_comp_info *ci = container_of(item, struct tplg_comp_info, item);
 
 			if (n_nodes >= max_nodes)
@@ -4976,10 +4976,10 @@ static int handle_dapm_graph(int sock, uint32_t req_id, const uint8_t *req_buf, 
 		}
 	}
 
-	if (g_tp && g_tp->route_list.next && !list_is_empty(&g_tp->route_list)) {
-		struct list_item *item;
+	if (g_tp && g_tp->route_list.head && !sys_dlist_is_empty(&g_tp->route_list)) {
+		sys_dnode_t *item;
 
-		list_for_item(item, &g_tp->route_list) {
+		SYS_DLIST_FOR_EACH_NODE(&g_tp->route_list, item) {
 			struct tplg_route_info *rt =
 				container_of(item, struct tplg_route_info, item);
 
@@ -5015,10 +5015,10 @@ static int handle_dapm_graph(int sock, uint32_t req_id, const uint8_t *req_buf, 
 		}
 	}
 
-	if (g_tp && g_tp->pcm_list.next && !list_is_empty(&g_tp->pcm_list)) {
-		struct list_item *item;
+	if (g_tp && g_tp->pcm_list.head && !sys_dlist_is_empty(&g_tp->pcm_list)) {
+		sys_dnode_t *item;
 
-		list_for_item(item, &g_tp->pcm_list) {
+		SYS_DLIST_FOR_EACH_NODE(&g_tp->pcm_list, item) {
 			struct tplg_pcm_info *pi = container_of(item, struct tplg_pcm_info, item);
 
 			if ((pi->playback_host || pi->playback_pipeline_list.count > 0) &&
@@ -5728,7 +5728,7 @@ static void *tb_client_worker_fn(void *arg)
 							g_tp->fw[fi].state = NULL;
 						}
 					}
-					if (list_is_empty(&sof_get()->ipc->comp_list)) {
+					if (sys_dlist_is_empty(&sof_get()->ipc->comp_list)) {
 						g_tp->input_file_index = 0;
 						g_tp->output_file_index = 0;
 					}

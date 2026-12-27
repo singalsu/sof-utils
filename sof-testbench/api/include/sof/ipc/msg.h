@@ -18,7 +18,7 @@
 #include <sof/audio/component.h>
 #include <sof/audio/pipeline.h>
 #include <rtos/alloc.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <zephyr/spinlock.h>
 #include <zephyr/logging/log.h>
 #include <sof/ipc/common.h>
@@ -37,7 +37,7 @@ struct ipc_msg {
 	uint32_t extension;	/* extension specific to platform */
 	uint32_t tx_size;	/* payload size in bytes */
 	void *tx_data;		/* pointer to payload data, must be in a non-cached memory */
-	struct list_item list;
+	sys_dnode_t list;
 	void (*callback)(struct ipc_msg *msg); /* Function called after sending the message */
 };
 

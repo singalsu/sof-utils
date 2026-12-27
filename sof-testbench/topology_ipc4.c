@@ -1050,7 +1050,7 @@ static int tb_new_pipeline(struct testbench_prm *tp)
 
 	pipe_info->core_id = pipeline.core;
 	pipe_info->priority = pipeline.priority;
-	list_item_append(&pipe_info->item, &tp->pipeline_list);
+	sys_dlist_append(&tp->pipeline_list, &pipe_info->item);
 	tplg_debug("loading pipeline %s core %d priority %d\n",
 		   pipe_info->name, pipe_info->core_id, pipe_info->priority);
 out:
@@ -1421,7 +1421,7 @@ static inline int tb_insert_comp(struct testbench_prm *tp)
 	if (ret < 0)
 		goto err;
 
-	list_item_append(&comp_info->item, &tp->widget_list);
+	sys_dlist_append(&tp->widget_list, &comp_info->item);
 
 	printf("debug: loading comp_id %d: pipeline_id %d: widget %s type %d size %d at offset %ld is_pages %d\n",
 	       comp_id, ctx->pipeline_id, ctx->widget->name, ctx->widget->id, ctx->widget->size,
@@ -1770,7 +1770,7 @@ int tb_parse_topology(struct testbench_prm *tp)
 {
 	struct tplg_context *ctx = &tp->tplg;
 	struct snd_soc_tplg_hdr *hdr;
-	struct list_item *item;
+	sys_dnode_t *item;
 	int i;
 	int ret = 0;
 	FILE *file;
@@ -1837,10 +1837,10 @@ int tb_parse_topology(struct testbench_prm *tp)
 	fclose(file);
 
 	/* initialize widget, route, pipeline and pcm lists */
-	list_init(&tp->widget_list);
-	list_init(&tp->route_list);
-	list_init(&tp->pcm_list);
-	list_init(&tp->pipeline_list);
+	sys_dlist_init(&tp->widget_list);
+	sys_dlist_init(&tp->route_list);
+	sys_dlist_init(&tp->pcm_list);
+	sys_dlist_init(&tp->pipeline_list);
 
 	while (ctx->tplg_offset < ctx->tplg_size) {
 		/* read next topology header */
@@ -1895,11 +1895,11 @@ int tb_parse_topology(struct testbench_prm *tp)
 	}
 
 	/* assign pipeline to every widget in the widget list */
-	list_for_item(item, &tp->widget_list) {
+	SYS_DLIST_FOR_EACH_NODE(&tp->widget_list, item) {
 		struct tplg_comp_info *comp_info = container_of(item, struct tplg_comp_info, item);
-		struct list_item *pipe_item;
+		sys_dnode_t *pipe_item;
 
-		list_for_item(pipe_item, &tp->pipeline_list) {
+		SYS_DLIST_FOR_EACH_NODE(&tp->pipeline_list, pipe_item) {
 			struct tplg_pipeline_info *pipe_info;
 
 			pipe_info = container_of(pipe_item, struct tplg_pipeline_info, item);

@@ -11,7 +11,7 @@
 #include <platform/lib/telemetry_sched.h>
 #include <sof/lib/cpu.h>
 #include <rtos/alloc.h>
-#include <sof/list.h>
+#include <zephyr/sys/dlist.h>
 #include <zephyr/logging/log.h>
 #include <stdlib.h>
 #include <string.h>
@@ -26,7 +26,7 @@ SOF_DEFINE_REG_UUID(dp_sched);
 
 
 struct scheduler_dp_data {
-	struct list_item tasks;		/* list of active DP tasks */
+	sys_dlist_t tasks;		/* list of active DP tasks */
 };
 
 struct task_dp_pdata {
@@ -37,7 +37,7 @@ struct task_dp_pdata {
 void scheduler_dp_ll_tick(void)
 {
 	struct scheduler_dp_data *dp_sch = scheduler_get_data(SOF_SCHEDULE_DP);
-	struct list_item *tlist, *tlist_;
+	sys_dnode_t *tlist, *tlist_;
 	struct task *curr_task;
 	struct task_dp_pdata *pdata;
 	enum task_state state;
@@ -45,7 +45,7 @@ void scheduler_dp_ll_tick(void)
 	if (!dp_sch)
 		return;
 
-	list_for_item_safe(tlist, tlist_, &dp_sch->tasks) {
+	SYS_DLIST_FOR_EACH_NODE_SAFE(&dp_sch->tasks, tlist, tlist_) {
 		curr_task = container_of(tlist, struct task, list);
 		pdata = curr_task->priv_data;
 		struct processing_module *mod = pdata->mod;
@@ -93,14 +93,14 @@ void scheduler_dp_ll_tick(void)
 						curr_task->state = SOF_TASK_STATE_QUEUED;
 						break;
 					case SOF_TASK_STATE_COMPLETED:
-						list_item_del(&curr_task->list);
+						sys_dlist_remove(&curr_task->list);
 						task_complete(curr_task);
 						break;
 					case SOF_TASK_STATE_CANCEL:
-						list_item_del(&curr_task->list);
+						sys_dlist_remove(&curr_task->list);
 						break;
 					default:
-						list_item_del(&curr_task->list);
+						sys_dlist_remove(&curr_task->list);
 						curr_task->state = SOF_TASK_STATE_CANCEL;
 						break;
 					}
@@ -116,7 +116,7 @@ static int scheduler_dp_task_stop(void *data, struct task *task)
 
 	if (task->state == SOF_TASK_STATE_QUEUED ||
 	    task->state == SOF_TASK_STATE_RUNNING)
-		list_item_del(&task->list);
+		sys_dlist_remove(&task->list);
 
 	task->state = SOF_TASK_STATE_CANCEL;
 
@@ -150,7 +150,7 @@ static int scheduler_dp_task_shedule(void *data, struct task *task, uint64_t sta
 		return -EINVAL;
 
 	task->state = SOF_TASK_STATE_QUEUED;
-	list_item_prepend(&task->list, &dp_sch->tasks);
+	sys_dlist_prepend(&dp_sch->tasks, &task->list);
 	pdata->mod->dp_startup_delay = true;
 	pdata->ll_cycles_to_start = 0;
 
@@ -179,7 +179,7 @@ int scheduler_dp_init(void)
 	if (!dp_sch)
 		return -ENOMEM;
 
-	list_init(&dp_sch->tasks);
+	sys_dlist_init(&dp_sch->tasks);
 	scheduler_init(SOF_SCHEDULE_DP, &schedule_dp_ops, dp_sch);
 
 	return 0;
