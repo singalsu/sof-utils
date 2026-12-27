@@ -72,7 +72,7 @@ struct file_comp_data {
 	int copies_timeout_count;
 };
 
-void sys_comp_module_file_interface_init(void);
+int sys_comp_module_file_interface_init(void);
 
 /* Get file comp data from copier data */
 static inline struct file_comp_data *get_file_comp_data(struct copier_data *ccd)

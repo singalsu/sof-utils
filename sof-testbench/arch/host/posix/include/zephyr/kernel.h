@@ -25,6 +25,12 @@ typedef struct {
 
 struct k_thread;
 
+static inline bool k_thread_is_user_thread(const struct k_thread *thread)
+{
+	(void)thread;
+	return false;
+}
+
 struct k_heap {
 	int unused;
 };

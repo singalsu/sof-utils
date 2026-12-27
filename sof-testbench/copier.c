@@ -23,7 +23,7 @@
 #include <sof/ipc/topology.h>
 #include <sof/lib/uuid.h>
 #include <zephyr/logging/log.h>
-#include <rtos/init.h>
+#include <zephyr/init.h>
 #include <ipc4/base-config.h>
 #include <ipc4/gateway.h>
 
@@ -399,4 +399,4 @@ static const struct module_interface copier_interface = {
 };
 
 DECLARE_MODULE_ADAPTER(copier_interface, copier_uuid, copier_comp_tr);
-SOF_MODULE_INIT(copier, sys_comp_module_copier_interface_init);
+SYS_INIT(sys_comp_module_copier_interface_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

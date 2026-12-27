@@ -13,7 +13,7 @@
 #include <sof/audio/source_api.h>
 #include <sof/ipc/common.h>
 #include <ipc/stream.h>
-#include <rtos/init.h>
+#include <zephyr/init.h>
 #include <rtos/sof.h>
 #include <sof/list.h>
 #include <errno.h>
@@ -992,4 +992,4 @@ static const struct module_interface file_interface = {
 };
 
 DECLARE_MODULE_ADAPTER(file_interface, file_uuid, file_tr);
-SOF_MODULE_INIT(file, sys_comp_module_file_interface_init);
+SYS_INIT(sys_comp_module_file_interface_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);

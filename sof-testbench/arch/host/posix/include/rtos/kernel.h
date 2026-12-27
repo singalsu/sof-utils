@@ -12,8 +12,7 @@
 
 static inline bool thread_is_userspace(struct k_thread *thread)
 {
-	(void)thread;
-	return false;
+	return k_thread_is_user_thread(thread);
 }
 
 #endif /* __POSIX_RTOS_KERNEL_H__ */
