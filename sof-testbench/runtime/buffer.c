@@ -728,7 +728,7 @@ struct ring_buffer *ring_buffer_create(struct comp_dev *dev, size_t min_availabl
 	 * the DP side can each be one block ahead of the other, see SOF
 	 * ring_buffer_create().
 	 */
-	rb->data_buffer_size = ALIGN_UP(3 * MAX(min_available, min_free_space),
+	rb->data_buffer_size = ROUND_UP(3 * MAX(min_available, min_free_space),
 					PLATFORM_DCACHE_ALIGN);
 	rb->_data_buffer = sof_ctx_alloc(alloc, 0, rb->data_buffer_size, PLATFORM_DCACHE_ALIGN);
 	if (!rb->_data_buffer) {

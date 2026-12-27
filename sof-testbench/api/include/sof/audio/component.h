@@ -913,7 +913,7 @@ static inline void component_set_nearest_period_frames(struct comp_dev *current,
 		break;
 	}
 
-	frames = SOF_DIV_ROUND_UP((uint64_t)rate * current->period, 1000000);
+	frames = DIV_ROUND_UP((uint64_t)rate * current->period, 1000000);
 
 	assert(frames <= UINT_MAX);
 	current->frames = (uint32_t)frames;

@@ -285,7 +285,7 @@ void comp_update_ibs_obs_cpc(struct comp_dev *dev)
 
 	/* one millisecond of data */
 	dev->ll_chunk_size = (cfg.audio_fmt.depth >> 3) * cfg.audio_fmt.channels_count *
-			     SOF_DIV_ROUND_UP(cfg.audio_fmt.sampling_frequency, 1000);
+			     DIV_ROUND_UP(cfg.audio_fmt.sampling_frequency, 1000);
 	dev->obs = cfg.obs;
 	dev->ibs = cfg.ibs;
 	dev->cpc = cfg.cpc;

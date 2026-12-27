@@ -8,11 +8,7 @@
 #ifndef __POSIX_RTOS_BIT_H__
 #define __POSIX_RTOS_BIT_H__
 
-#if ASSEMBLY
-#define BIT(b)			(1 << (b))
-#else
-#define BIT(b)			(1UL << (b))
-#endif
+#include <zephyr/sys/util.h>
 
 #define MASK(b_hi, b_lo)	\
 	(((1ULL << ((b_hi) - (b_lo) + 1ULL)) - 1ULL) << (b_lo))
