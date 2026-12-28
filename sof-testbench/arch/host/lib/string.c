@@ -4,7 +4,7 @@
 
 /* The bounded memory functions of the SOF library API */
 
-#include <rtos/string.h>
+#include <sof/lib/string.h>
 #include <stddef.h>
 
 int memcpy_s(void *dest, size_t dest_size, const void *src, size_t count)

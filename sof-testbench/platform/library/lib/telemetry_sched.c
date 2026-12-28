@@ -24,7 +24,7 @@
 #include <sof/audio/sink_api.h>
 #include <sof/audio/pipeline.h>
 #include <sof/audio/module_adapter/module/generic.h>
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 
 #include <time.h>
 

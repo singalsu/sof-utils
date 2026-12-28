@@ -22,7 +22,7 @@
 #include <sof/audio/source_api.h>
 #include <sof/audio/audio_stream.h>
 #include <sof/audio/audio_buffer.h>
-#include <rtos/bit.h>
+#include <zephyr/sys/util.h>
 #include <sof/common.h>
 #include <ipc/topology.h>
 

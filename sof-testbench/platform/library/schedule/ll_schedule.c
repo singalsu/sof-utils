@@ -5,7 +5,7 @@
 // Author: Tomasz Lauda <tomasz.lauda@linux.intel.com>
 
 #include <sof/audio/component.h>
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <sof/schedule/schedule.h>
 #include <sof/schedule/dp_schedule.h>
 #include <platform/lib/ll_schedule.h>

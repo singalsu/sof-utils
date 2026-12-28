@@ -17,7 +17,7 @@
 #include <sof/audio/buffer.h>
 #include <sof/audio/ipc-config.h>
 #include <sof/audio/pipeline.h>
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <zephyr/sys/dlist.h>
 #include <zephyr/spinlock.h>
 #include <zephyr/logging/log.h>

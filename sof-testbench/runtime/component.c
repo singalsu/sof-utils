@@ -8,8 +8,8 @@
  * copy helpers SOF modules call.
  */
 
-#include <rtos/alloc.h>
-#include <rtos/string.h>
+#include <sof/lib/alloc.h>
+#include <sof/lib/string.h>
 #include <sof/audio/audio_buffer.h>
 #include <sof/audio/audio_stream.h>
 #include <sof/audio/buffer.h>

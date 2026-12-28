@@ -14,7 +14,7 @@
 #include <sof/ipc/common.h>
 #include <ipc/stream.h>
 #include <zephyr/init.h>
-#include <rtos/sof.h>
+#include <sof/sof.h>
 #include <zephyr/sys/dlist.h>
 #include <errno.h>
 #include <inttypes.h>

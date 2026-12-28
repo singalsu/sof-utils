@@ -14,11 +14,11 @@
 #ifndef __SOF_IPC_COMMON_H__
 #define __SOF_IPC_COMMON_H__
 
-#include <rtos/bit.h>
-#include <rtos/alloc.h>
+#include <zephyr/sys/util.h>
+#include <sof/lib/alloc.h>
 #include <zephyr/sys/dlist.h>
-#include <rtos/task.h>
-#include <rtos/sof.h>
+#include <sof/schedule/task.h>
+#include <sof/sof.h>
 #include <zephyr/spinlock.h>
 #include <zephyr/logging/log.h>
 #include <ipc/header.h>

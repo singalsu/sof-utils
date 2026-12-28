@@ -6,14 +6,14 @@
 
 #include <sof/audio/component.h>
 #include <sof/audio/module_adapter/module/generic.h>
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <sof/schedule/schedule.h>
 #include <sof/schedule/dp_schedule.h>
 #include <sof/schedule/ll_schedule.h>
 #include <platform/lib/ll_schedule.h>
 #include <platform/lib/telemetry_sched.h>
 #include <sof/lib/cpu.h>
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <zephyr/sys/dlist.h>
 #include <zephyr/logging/log.h>
 #include <pthread.h>

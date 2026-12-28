@@ -14,7 +14,7 @@
  * The host has no DAIs and no clock scaling.
  */
 
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <sof/audio/audio_buffer.h>
 #include <sof/audio/buffer.h>
 #include <sof/audio/component_ext.h>
@@ -28,7 +28,7 @@
 #include <sof/schedule/ll_schedule.h>
 #include <sof/schedule/schedule.h>
 #include <rtos/interrupt.h>
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <ipc4/base-config.h>
 #include <ipc4/notification.h>
 #include <zephyr/logging/log.h>

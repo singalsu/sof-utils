@@ -21,7 +21,7 @@
 
 #include <sof/common.h>
 #include <zephyr/sys/dlist.h>
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <zephyr/logging/log.h>
 #include <errno.h>
 #include <stddef.h>

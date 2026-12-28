@@ -11,7 +11,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <malloc.h>
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <platform/lib/telemetry_sched.h>
 
 bool __attribute__((weak)) host_platform_account_alloc(const void *ptr, uint32_t flags,

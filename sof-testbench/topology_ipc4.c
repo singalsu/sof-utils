@@ -477,15 +477,15 @@ int tb_is_single_format(struct sof_ipc4_pin_format *fmts, int num_formats)
 	}
 
 	_rate = fmt->audio_fmt.sampling_frequency;
-	_channels = fmt->audio_fmt.fmt_cfg & MASK(7, 0);
-	_valid_bits = (fmt->audio_fmt.fmt_cfg & MASK(15, 8)) >> 8;
+	_channels = fmt->audio_fmt.fmt_cfg & GENMASK(7, 0);
+	_valid_bits = (fmt->audio_fmt.fmt_cfg & GENMASK(15, 8)) >> 8;
 	for (i = 1; i < num_formats; i++) {
 		struct sof_ipc4_pin_format *fmt = &fmts[i];
 		uint32_t rate, channels, valid_bits;
 
 		rate = fmt->audio_fmt.sampling_frequency;
-		channels = fmt->audio_fmt.fmt_cfg & MASK(7, 0);
-		valid_bits = (fmt->audio_fmt.fmt_cfg & MASK(15, 8)) >> 8;
+		channels = fmt->audio_fmt.fmt_cfg & GENMASK(7, 0);
+		valid_bits = (fmt->audio_fmt.fmt_cfg & GENMASK(15, 8)) >> 8;
 		if (rate != _rate || channels != _channels || valid_bits != _valid_bits)
 			return false;
 	}
@@ -501,9 +501,9 @@ static void tb_copy_audio_format(struct ipc4_audio_format *dst,
 	dst->ch_map = src->ch_map;
 	dst->ch_cfg = src->ch_cfg;
 	dst->interleaving_style = src->interleaving_style;
-	dst->channels_count = src->fmt_cfg & MASK(7, 0);
-	dst->valid_bit_depth = (src->fmt_cfg & MASK(15, 8)) >> 8;
-	dst->s_type = (src->fmt_cfg & MASK(23, 16)) >> 16;
+	dst->channels_count = src->fmt_cfg & GENMASK(7, 0);
+	dst->valid_bit_depth = (src->fmt_cfg & GENMASK(15, 8)) >> 8;
+	dst->s_type = (src->fmt_cfg & GENMASK(23, 16)) >> 16;
 }
 
 static struct sof_ipc4_pin_format *tb_find_pin_format(struct sof_ipc4_pin_format *fmts,
@@ -530,8 +530,8 @@ static struct sof_ipc4_pin_format *tb_find_pin_format(struct sof_ipc4_pin_format
 			continue;
 
 		rate = fmt->audio_fmt.sampling_frequency;
-		channels = fmt->audio_fmt.fmt_cfg & MASK(7, 0);
-		valid_bits = (fmt->audio_fmt.fmt_cfg & MASK(15, 8)) >> 8;
+		channels = fmt->audio_fmt.fmt_cfg & GENMASK(7, 0);
+		valid_bits = (fmt->audio_fmt.fmt_cfg & GENMASK(15, 8)) >> 8;
 		if (rate == target_rate && channels == target_channels &&
 		    valid_bits == target_valid_bits)
 			return fmt;
@@ -546,7 +546,7 @@ static struct sof_ipc4_pin_format *tb_find_pin_format(struct sof_ipc4_pin_format
 			continue;
 
 		rate = fmt->audio_fmt.sampling_frequency;
-		channels = fmt->audio_fmt.fmt_cfg & MASK(7, 0);
+		channels = fmt->audio_fmt.fmt_cfg & GENMASK(7, 0);
 		if (rate == target_rate && channels == target_channels)
 			return fmt;
 	}
@@ -559,7 +559,7 @@ static struct sof_ipc4_pin_format *tb_find_pin_format(struct sof_ipc4_pin_format
 		if (fmt->pin_index != pin_index)
 			continue;
 
-		channels = fmt->audio_fmt.fmt_cfg & MASK(7, 0);
+		channels = fmt->audio_fmt.fmt_cfg & GENMASK(7, 0);
 		if (channels == target_channels)
 			return fmt;
 	}
@@ -621,8 +621,8 @@ int tb_match_audio_format(struct testbench_prm *tp, struct tplg_comp_info *comp_
 	 * matches the file reader and downstream capture pipeline.
 	 */
 	if (comp_info->type == SND_SOC_TPLG_DAPM_DAI_OUT && out_fmt) {
-		uint32_t out_valid_bits = (out_fmt->audio_fmt.fmt_cfg & MASK(15, 8)) >> 8;
-		uint32_t in_valid_bits = (fmt->audio_fmt.fmt_cfg & MASK(15, 8)) >> 8;
+		uint32_t out_valid_bits = (out_fmt->audio_fmt.fmt_cfg & GENMASK(15, 8)) >> 8;
+		uint32_t in_valid_bits = (fmt->audio_fmt.fmt_cfg & GENMASK(15, 8)) >> 8;
 
 		if (in_valid_bits != config_valid_bits && out_valid_bits == config_valid_bits)
 			fmt = out_fmt;
@@ -730,7 +730,7 @@ static int tb_set_pin_formats(struct testbench_prm *tp,
 
 		*pin_format = *pin_format_item;
 		if (pin_format->buffer_size == 0) {
-			uint32_t channels = pin_format->audio_fmt.fmt_cfg & MASK(7, 0);
+			uint32_t channels = pin_format->audio_fmt.fmt_cfg & GENMASK(7, 0);
 			uint32_t sample_bytes = pin_format->audio_fmt.bit_depth >> 3;
 
 			pin_format->buffer_size = 2 * tp->period_frames * channels * sample_bytes;

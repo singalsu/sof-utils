@@ -22,7 +22,7 @@
 #ifndef __SOF_SCHEDULE_LL_SCHEDULE_H__
 #define __SOF_SCHEDULE_LL_SCHEDULE_H__
 
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <zephyr/logging/log.h>
 #include <stdint.h>
 

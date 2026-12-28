@@ -24,7 +24,7 @@
 #ifndef CONFIG_XT_SIMULATOR
 #include <pthread.h>
 #endif
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <zephyr/spinlock.h>
 #include <sof/audio/component_ext.h>
 #include <sof/ipc/common.h>

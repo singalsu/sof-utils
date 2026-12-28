@@ -15,7 +15,7 @@
  * threads are locked, or use atomic offsets.
  */
 
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <sof/audio/audio_buffer.h>
 #include <sof/audio/audio_stream.h>
 #include <sof/audio/buffer.h>

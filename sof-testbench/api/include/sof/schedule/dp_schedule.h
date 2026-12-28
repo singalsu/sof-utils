@@ -34,8 +34,8 @@
 #ifndef __SOF_SCHEDULE_DP_SCHEDULE_H__
 #define __SOF_SCHEDULE_DP_SCHEDULE_H__
 
-#include <rtos/bit.h>
-#include <rtos/task.h>
+#include <zephyr/sys/util.h>
+#include <sof/schedule/task.h>
 #include <ipc4/base_fw.h>
 #include <stddef.h>
 #include <stdint.h>

@@ -12,7 +12,7 @@
  * so nothing is passed to another core.
  */
 
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <sof/audio/audio_buffer.h>
 #include <sof/audio/buffer.h>
 #include <sof/audio/component_ext.h>

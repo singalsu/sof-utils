@@ -13,8 +13,8 @@
  * memory and data blob handlers the module allocates.
  */
 
-#include <rtos/alloc.h>
-#include <rtos/string.h>
+#include <sof/lib/alloc.h>
+#include <sof/lib/string.h>
 #include <sof/audio/audio_buffer.h>
 #include <sof/audio/buffer.h>
 #include <sof/audio/component_ext.h>

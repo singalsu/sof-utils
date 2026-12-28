@@ -25,11 +25,11 @@
 #include <sof/math/numbers.h>
 #include <sof/common.h>
 #include <rtos/panic.h>
-#include <rtos/alloc.h>
+#include <sof/lib/alloc.h>
 #include <zephyr/sys/dlist.h>
 #include <sof/math/numbers.h>
 #include <zephyr/spinlock.h>
-#include <rtos/string.h>
+#include <sof/lib/string.h>
 #include <zephyr/logging/log.h>
 #include <ipc/stream.h>
 #include <ipc/topology.h>

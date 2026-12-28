@@ -9,7 +9,7 @@
 
 #include <sof/audio/component.h>
 #include <sof/schedule/schedule.h>
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <stdint.h>
 #include <stdlib.h>
 

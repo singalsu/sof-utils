@@ -21,7 +21,7 @@
 
 #include <sof/lib/cpu.h>
 #include <zephyr/sys/dlist.h>
-#include <rtos/task.h>
+#include <sof/schedule/task.h>
 #include <zephyr/spinlock.h>
 #include <ipc/topology.h>
 #include <zephyr/logging/log.h>
