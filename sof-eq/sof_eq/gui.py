@@ -94,7 +94,7 @@ class PlotArea(Gtk.DrawingArea):
         self._hover_x: Optional[float] = None
         self.set_hexpand(True)
         self.set_vexpand(True)
-        self.set_content_width(480)
+        self.set_content_width(280)
         self.set_content_height(320)
         self.set_draw_func(self._on_draw)
         motion = Gtk.EventControllerMotion()
@@ -232,6 +232,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
         center.set_child(self._build_center())
         inner.set_start_child(center)
         inner.set_resize_start_child(True)
+        # Never squeeze a pane below its minimum width: GTK4 would clip it
+        inner.set_shrink_start_child(False)
         right = Gtk.Frame()
         right.add_css_class("high-level-panel")
         right.set_child(self._build_right())
@@ -239,7 +241,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         inner.set_resize_end_child(False)
         inner.set_shrink_end_child(False)
         outer.set_position(360)
-        inner.set_position(830)
+        inner.set_position(770)
 
     def _grid_row(self, grid: Gtk.Grid, row: int, label: str, widget: Gtk.Widget) -> int:
         grid.attach(Gtk.Label(label=label, xalign=0), 0, row, 1, 1)
@@ -371,6 +373,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
     def _build_center(self) -> Gtk.Widget:
         vpaned = Gtk.Paned(orientation=Gtk.Orientation.VERTICAL)
         self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
         self.plots = {}
         for key, title in PLOT_TABS:
             area = PlotArea()
@@ -397,7 +400,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         box.append(_heading("Design summary"))
         self.summary_view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False)
         self.summary_view.set_wrap_mode(Gtk.WrapMode.WORD_CHAR)
-        sw = Gtk.ScrolledWindow(vexpand=True, min_content_width=360)
+        sw = Gtk.ScrolledWindow(vexpand=True, min_content_width=280)
         sw.set_child(self.summary_view)
         box.append(sw)
         box.append(_heading("Listen on the target"))

@@ -149,10 +149,13 @@ def draw_plot(cr: cairo.Context, width: float, height: float, spec: Optional[Plo
     cr.select_font_face("Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_NORMAL)
     cr.set_font_size(11)
     title_h = 22.0 if spec.title else 8.0
-    legend_cols = 2 if len(spec.curves) > 3 else 1
-    legend_h = 16 * math.ceil(len(spec.curves) / legend_cols) + 6
     x0, y0 = 62.0, 6.0 + title_h
-    x1, y1 = width - 14.0, height - 44.0 - legend_h
+    x1 = width - 14.0
+    # Two legend columns for more than three curves, if the labels fit
+    entry_w = 24 + max(cr.text_extents(cv.label).x_advance for cv in spec.curves) + 12
+    legend_cols = 2 if len(spec.curves) > 3 and 2 * entry_w <= x1 - x0 else 1
+    legend_h = 16 * math.ceil(len(spec.curves) / legend_cols) + 6
+    y1 = height - 44.0 - legend_h
     if x1 - x0 < 50 or y1 - y0 < 40:
         return None
     xa, xb = spec.x_range
