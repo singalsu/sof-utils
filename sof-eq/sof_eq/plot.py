@@ -56,6 +56,8 @@ class PlotSpec:
     x_range: Tuple[float, float] = (20.0, 20000.0)
     y_range: Optional[Tuple[float, float]] = None
     y_unit: str = "dB"
+    x_log: bool = True
+    x_unit: str = "Hz"
 
 
 def nice_step(span: float, max_ticks: int = 8) -> float:
@@ -101,10 +103,15 @@ class PlotGeometry:
     tb: float
     d_lo: float
     d_hi: float
+    x_log: bool = True
+
+    def tx(self, v: float) -> float:
+        """The x axis coordinate of a value, log10 on a log axis."""
+        return math.log10(v) if self.x_log else v
 
     def fx(self, v: float) -> float:
-        """Map a frequency to a canvas x coordinate."""
-        return self.x0 + (math.log10(v) - self.ta) / (self.tb - self.ta) * (self.x1 - self.x0)
+        """Map an x value, e.g. a frequency, to a canvas x coordinate."""
+        return self.x0 + (self.tx(v) - self.ta) / (self.tb - self.ta) * (self.x1 - self.x0)
 
     def fy(self, d: float) -> float:
         """Map a value to a canvas y coordinate, clamped to the area."""
@@ -120,8 +127,9 @@ class PlotGeometry:
         return self.y1 - (d - self.d_lo) / span * (self.y1 - self.y0)
 
     def x_value(self, x: float) -> float:
-        """Map a canvas x coordinate to a frequency."""
-        return 10 ** (self.ta + (x - self.x0) / (self.x1 - self.x0) * (self.tb - self.ta))
+        """Map a canvas x coordinate to an x value, e.g. a frequency."""
+        t = self.ta + (x - self.x0) / (self.x1 - self.x0) * (self.tb - self.ta)
+        return 10 ** t if self.x_log else t
 
 
 def curve_colors(spec: PlotSpec, dark: bool) -> List[Optional[str]]:
@@ -185,7 +193,10 @@ def draw_plot(cr: cairo.Context, width: float, height: float, spec: Optional[Plo
         return None
     xa, xb = spec.x_range
     d_lo, d_hi = auto_y_range(spec)
-    g = PlotGeometry(x0, y0, x1, y1, math.log10(xa), math.log10(xb), d_lo, d_hi)
+    if spec.x_log:
+        g = PlotGeometry(x0, y0, x1, y1, math.log10(xa), math.log10(xb), d_lo, d_hi)
+    else:
+        g = PlotGeometry(x0, y0, x1, y1, xa, xb, d_lo, d_hi, x_log=False)
 
     if spec.title:
         cr.set_font_size(13)
@@ -216,19 +227,28 @@ def draw_plot(cr: cairo.Context, width: float, height: float, spec: Optional[Plo
         cr.move_to(x0 - 6 - ext.x_advance, y + ext.height / 2)
         cr.show_text(lbl)
         d += step
-    decade = 10 ** math.floor(g.ta)
-    while decade <= xb:
-        for m in (1, 2, 5):
-            f = decade * m
-            if xa <= f <= xb:
-                x = round(g.fx(f)) + 0.5
-                vline(x, chrome["grid"])
-                lbl = _fmt_freq(f)
-                ext = cr.text_extents(lbl)
-                cr.set_source_rgb(*rgb(chrome["ink2"]))
-                cr.move_to(x - ext.x_advance / 2, y1 + 15)
-                cr.show_text(lbl)
-        decade *= 10
+    if spec.x_log:
+        xticks = []
+        decade = 10 ** math.floor(g.ta)
+        while decade <= xb:
+            xticks += [decade * m for m in (1, 2, 5) if xa <= decade * m <= xb]
+            decade *= 10
+        xlabels = [_fmt_freq(f) for f in xticks]
+    else:
+        xstep = nice_step(xb - xa, max_ticks=10)
+        xticks = []
+        v = math.ceil(xa / xstep - 1e-9) * xstep
+        while v <= xb + 1e-9:
+            xticks.append(v)
+            v += xstep
+        xlabels = [f"{v:g}" for v in xticks]
+    for f, lbl in zip(xticks, xlabels):
+        x = round(g.fx(f)) + 0.5
+        vline(x, chrome["grid"])
+        ext = cr.text_extents(lbl)
+        cr.set_source_rgb(*rgb(chrome["ink2"]))
+        cr.move_to(x - ext.x_advance / 2, y1 + 15)
+        cr.show_text(lbl)
     cr.set_source_rgb(*rgb(chrome["axis"]))
     cr.rectangle(x0 + 0.5, y0 + 0.5, x1 - x0 - 1, y1 - y0 - 1)
     cr.stroke()
@@ -286,7 +306,7 @@ def _set_curve_style(cr, color, chrome) -> None:
 def _stroke_curve(cr, g: PlotGeometry, spec: PlotSpec, cv: Curve, color, chrome) -> None:
     x = np.asarray(cv.x, dtype=float)
     y = np.asarray(cv.y, dtype=float)
-    k = (x > 0) & np.isfinite(y)
+    k = ((x > 0) | (not spec.x_log)) & np.isfinite(y)
     xa, xb = spec.x_range
     # Keep one point outside the range at both ends for a clean clip
     inside = np.nonzero((x >= xa) & (x <= xb) & k)[0]
@@ -318,7 +338,8 @@ def _draw_hover(cr, g: PlotGeometry, spec: PlotSpec, colors, chrome, hover_x: fl
     cr.move_to(xh, g.y0)
     cr.line_to(xh, g.y1)
     cr.stroke()
-    lines: List[Tuple[Optional[str], str]] = [(None, f"{fh:.0f} Hz")]
+    lines: List[Tuple[Optional[str], str]] = [(None, f"{fh:.0f} {spec.x_unit}" if spec.x_log
+                                              else f"{fh:.1f} {spec.x_unit}")]
     for i, cv in enumerate(spec.curves):
         if colors[i] is None:
             continue
@@ -326,7 +347,10 @@ def _draw_hover(cr, g: PlotGeometry, spec: PlotSpec, colors, chrome, hover_x: fl
         y = np.asarray(cv.y, dtype=float)
         if x.size == 0 or fh < x[0] or fh > x[-1]:
             continue
-        v = float(np.interp(math.log10(fh), np.log10(np.maximum(x, 1e-9)), y))
+        if spec.x_log:
+            v = float(np.interp(math.log10(fh), np.log10(np.maximum(x, 1e-9)), y))
+        else:
+            v = float(np.interp(fh, x, y))
         if not math.isfinite(v):
             continue
         lines.append((colors[i], f"{cv.label}: {v:+.1f} {spec.y_unit}"))
@@ -721,3 +745,53 @@ def thd_heatmap_spec(res, title: str = "") -> HeatmapSpec:
                               f"({thd.pct_to_db(res.threshold_pct):.1f} dB), empty cells "
                               "were not played"])
 
+
+def drc_specs(prop, title: str = "") -> List[Tuple[str, PlotSpec]]:
+    """Plots of a DRC proposal (drc_design.Proposal): the full scale output
+    of each design against the allowed level, and the crossover bands and
+    the static curves of the recommended design."""
+    from . import drc_design as dd
+
+    suffix = f": {title}" if title else ""
+    rec = prop.recommended
+    curves = []
+    for d in prop.designs:
+        label = "DRC" if d.num_bands == 1 else f"{d.num_bands} bands"
+        if d is rec:
+            label += " (selected)" if prop.selected else " (recommended)"
+        curves.append(Curve(label, d.f, d.output_db))
+    if prop.designs:
+        d0 = prop.designs[0]
+        curves.append(Curve("allowed: distortion limit - margin", d0.f, d0.allowed_db,
+                            reference=True))
+    lo = min(prop.freqs) / 1.25
+    hi = max(prop.freqs) * 1.25
+    xr = (max(lo, 20.0), min(hi, 20000.0))
+    bottom = min(min(prop.levels), *(float(np.min(d.output_db)) for d in prop.designs))
+    out = [("output", PlotSpec(f"Output at full scale input{suffix}", curves, x_range=xr,
+                               y_label="Level (dBFS)", y_unit="dBFS",
+                               y_range=(math.floor(bottom / 6.0) * 6.0 - 6.0, 3.0)))]
+    if rec is None:
+        return out
+    if rec.num_bands > 1:
+        f = np.geomspace(20.0, 20000.0, 400)
+        mags = dd.band_mags(f, rec.crossovers)
+        with np.errstate(divide="ignore"):
+            bands = [Curve(f"band {i + 1}", f, 20 * np.log10(m)) for i, m in enumerate(mags)]
+            bands.append(Curve("sum of the bands", f, 20 * np.log10(np.sum(mags, axis=0)),
+                               reference=True))
+        out.append(("bands", PlotSpec(f"Crossover bands, {rec.num_bands} bands{suffix}",
+                                      bands, y_range=(-30.0, 6.0))))
+    x = np.linspace(-60.0, 0.0, 241)
+    static = []
+    for i, b in enumerate(rec.bands):
+        c = b.coefs()
+        y = x if c is None else np.array([c.output_db(v) for v in x])
+        name = "DRC" if rec.num_bands == 1 else f"band {i + 1}"
+        static.append(Curve(name + ("" if c else " (off)"), x, y))
+    static.append(Curve("no DRC", x, x, reference=True))
+    out.append(("curves", PlotSpec(f"DRC static curves{suffix}", static, x_range=(-60.0, 0.0),
+                                   x_label="Input level (dBFS)", y_label="Output level (dBFS)",
+                                   y_unit="dBFS", x_log=False, x_unit="dBFS",
+                                   y_range=(-60.0, 6.0))))
+    return out

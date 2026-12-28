@@ -13,8 +13,8 @@ helpers). The quantized biquads, the fitted IIR and the FIR shapes are the
 same as with the Octave tools.
 
 The `thd` command measures the distortion limits of the speaker with a
-stepped sine level and frequency sweep, the starting point for the setup
-of the SOF DRC or multiband DRC.
+stepped sine level and frequency sweep, and the `drc` command proposes
+SOF DRC and multiband DRC settings that keep the speaker under them.
 
 ---
 
@@ -108,6 +108,33 @@ of the SOF DRC or multiband DRC.
   the stopped and noisy points and the limit line; empty cells were not
   played.
 
+- **DRC proposal** (`sof-eq drc thd-<id>.csv`, also printed after `thd`):
+  designs a single band SOF DRC and multiband DRCs with 2, 3 and 4 bands
+  whose output for a full scale sine stays under the distortion limits less
+  a margin (`--margin`, 1 dB). The static curve, the knee and the automatic
+  make-up gain are computed as in the SOF Octave tool `sof_drc_gen_coefs.m`
+  and the crossover bands are the LR4 filters of the firmware, the band
+  outputs are summed in magnitude. The post gain of each band is set so
+  that the signals under the thresholds get the same gain in every band, 10
+  dB by default (`--boost`), so quiet content keeps its tonal balance and
+  gets louder, e.g. the dialogue of a movie on small speakers, while the
+  loud content is compressed under the limits. `--boost 0` only limits the
+  loud content. The threshold of each band is solved for the full scale
+  output of its frequencies and lowered where the neighbor bands add up
+  near a crossover. The band limits start from a segmentation of the limit
+  curve into groups of similar limits and the crossovers, at least an
+  octave apart, are moved in 1/6 octave steps while the result improves.
+  With `--boost 0` a band that needs no limiting is turned off. The designs
+  are compared by the mean unused output range at full scale, the allowed
+  level less the output, and the fewest bands within 1 dB of the best are
+  recommended (`--band-tol`, `--bands N` to choose). More bands are not
+  always better: two limiting bands next to each other both pass nearly
+  their full output at their crossover, so their thresholds must be lower.
+  The knee (`--knee`, 10 dB) and the ratio (`--ratio`, 10) are the same in
+  all bands. `--plots DIR` writes plots of the full scale output of each
+  design, the crossover bands and the static curves of the recommended
+  design.
+
 ---
 
 ## Usage
@@ -139,6 +166,10 @@ of the SOF DRC or multiband DRC.
 ./sof-eq thd --ssh root@dut
 ./sof-eq thd --ssh root@dut --play-channel 1 --threshold 1
 ./sof-eq thd --simulate
+
+# Propose the DRC or multiband DRC settings from a distortion measurement:
+./sof-eq drc sof_eq_data/thd-<id>.csv --plots sof_eq_data
+./sof-eq drc sof_eq_data/thd-<id>.csv --bands 3 --boost 6
 ```
 
 The vendor and product names are the DMI `sys_vendor` and `product_name`
