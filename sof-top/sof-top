@@ -37,7 +37,7 @@ gi.require_version("Gio", "2.0")
 gi.require_version("GObject", "2.0")
 gi.require_version("Pango", "1.0")
 gi.require_version("PangoCairo", "1.0")
-from gi.repository import Gtk, Gdk, GLib, Gio, GObject
+from gi.repository import Gtk, Gdk, GLib, Gio, GObject, Pango
 import cairo
 
 import dsp_clocks
@@ -583,6 +583,7 @@ class SofTopUserWindow(Gtk.ApplicationWindow):
         title_lbl = Gtk.Label(
             label="sof-top — DSP Core Utilization, Memory (SRAM + DRAM) & Task Monitor"
         )
+        title_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         header.set_title_widget(title_lbl)
 
         target_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
@@ -753,6 +754,7 @@ class SofTopUserWindow(Gtk.ApplicationWindow):
         self.status_label = Gtk.Label(label="Initializing...")
         self.status_label.set_xalign(0.0)
         self.status_label.add_css_class("status-bar")
+        self.status_label.set_ellipsize(Pango.EllipsizeMode.END)
         root_box.append(self.status_label)
 
     def _on_mode_item_setup(self, _factory, list_item: Gtk.ListItem):
@@ -972,6 +974,7 @@ class SofTopUserWindow(Gtk.ApplicationWindow):
 
     def _set_status(self, msg: str):
         self.status_label.set_text(msg)
+        self.status_label.set_tooltip_text(msg)
         return False
 
     def _on_poll_tick(self) -> bool:
