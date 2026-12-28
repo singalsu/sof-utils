@@ -184,3 +184,64 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def with_response(res, resp_db):
+    """Set the captured fundamental of every point to the played level and
+    the response ``resp_db`` {freq: dB} of its frequency."""
+    for p in res.points:
+        p.fund_db = p.level_db + resp_db.get(p.freq, 0.0) - 10.0
+    return res
+
+
+class TestRangeAndNotch(unittest.TestCase):
+    def setUp(self):
+        self.freqs = thd.band_freqs(100, 10000)
+        # Bass limited at -18 dBFS, a narrow dip at 1 kHz to -24 dBFS
+        lim = {f: (-18.0 if f < 400 else (-24.0 if f == 1000 else None)) for f in self.freqs}
+        self.res = limits_result(lim)
+
+    def test_response(self):
+        res = with_response(self.res, {100.0: -45.0, 125.0: -38.0, 10000.0: -42.0})
+        resp = thd.response_db(res)
+        self.assertAlmostEqual(resp[1000.0], 0.0)
+        self.assertAlmostEqual(resp[100.0], -45.0)
+        ignored, notes = dd.ignored_freqs(res, 40.0)
+        self.assertEqual(ignored, [100.0, 10000.0])
+        self.assertIn("-45 dB at 100 Hz", notes[0])
+        self.assertEqual(dd.ignored_freqs(res, 0.0), ([], []))
+        freqs, _levels, _notes = dd.allowed_levels(res, 1.0, 40.0)
+        self.assertNotIn(100.0, freqs)
+        self.assertIn(125.0, freqs)
+
+    def test_find_notches(self):
+        freqs = [100.0, 200.0, 400.0, 800.0, 1600.0, 3200.0]
+        n = dd.find_notches(freqs, [-10.0, -10.0, -22.0, -8.0, 0.0, 0.0])
+        self.assertEqual(len(n), 1)
+        self.assertEqual(n[0].freq, 400.0)
+        self.assertAlmostEqual(n[0].gain_db, -12.0)     # 12 dB under the lower neighbor
+        self.assertEqual(dd.find_notches(freqs, [-10.0, -12.0, -14.0, -8.0, 0.0, 0.0]), [])
+        # A plateau or an edge is not a notch
+        self.assertEqual(dd.find_notches(freqs, [-30.0, -20.0, -20.0, -20.0, 0.0, 0.0]), [])
+
+    def test_notch_response(self):
+        n = dd.Notch(500.0, -9.0, 4.0)
+        r = n.response_db([500.0, 50.0, 5000.0])
+        self.assertAlmostEqual(r[0], -9.0, places=6)
+        self.assertGreater(r[1], -0.2)
+        self.assertGreater(r[2], -0.2)
+
+    def test_design_with_notch(self):
+        opt = dd.DesignOptions(boost_db=0.0)
+        plain = dd.propose(self.res, dd.DesignOptions(boost_db=0.0, notch=False), bands=2)
+        prop = dd.propose(self.res, opt, bands=2)
+        d = prop.recommended
+        self.assertEqual([n.freq for n in d.notches], [1000.0])
+        self.assertEqual(prop.designs[0].notches, [])    # the DRC has no notch filter
+        self.assertLessEqual(d.excess_db, 0.05)
+        # Without the notch the dip pulls its band down to its level
+        lo_plain = plain.recommended.bands[0].target_db
+        self.assertLess(lo_plain, -24.0)
+        self.assertGreater(d.bands[0].target_db, lo_plain + 6.0)
+        self.assertLess(d.unused_db, plain.recommended.unused_db)
+        self.assertIn("notch 1000 Hz", "\n".join(dd.describe(d)))

@@ -827,6 +827,25 @@ def read_csv(path: str) -> ThdResult:
     return res
 
 
+def response_db(res: ThdResult, f_ref: float = 1000.0) -> Dict[float, float]:
+    """The response of the speaker and the microphone at each frequency
+    relative to ``f_ref``: the median of the captured fundamental less the
+    played level over the levels where the tone is over the noise. A
+    frequency without such points is left out."""
+    resp: Dict[float, float] = {}
+    for f in res.freqs:
+        vals = [p.fund_db - p.level_db for p in res.points
+                if p.freq == f and math.isfinite(p.fund_db)
+                and p.status in (PASS, FAIL, NOISY, BUZZ)]
+        if vals:
+            resp[f] = float(np.median(vals))
+    if not resp:
+        return {}
+    fr = sorted(resp)
+    ref = float(np.interp(math.log10(f_ref), [math.log10(v) for v in fr], [resp[v] for v in fr]))
+    return {f: v - ref for f, v in resp.items()}
+
+
 def write_limits(path: str, res: ThdResult) -> None:
     """Write the distortion limit of each frequency."""
     with open(path, "w", newline="") as fh:

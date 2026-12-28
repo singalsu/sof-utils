@@ -272,3 +272,38 @@ class TestEq(unittest.TestCase):
                 self.assertEqual(main(["drc", csv, "--no-blobs", "--eq-iir", iir,
                                        "--out", os.path.join(d, "none")]), 0)
             self.assertIn("programme level loss 6.0 dB", out.getvalue())
+
+
+class TestNotchBlob(unittest.TestCase):
+    def test_deemphasis_notch(self):
+        import numpy as np
+        notch = dd.Notch(500.0, -9.0)
+        bands = [Band(True, f, -20.0) for f in (0, 1500)]
+        w = words(db.pack_mbdrc_blob(bands, [1500.0], notches=[notch]))[10:]
+        self.assertEqual(w[1:3], [2, 1])                 # emphasis and de-emphasis on
+        emp = w[db.MBDRC_HEADER_WORDS:db.MBDRC_HEADER_WORDS + 14]
+        deemp = w[db.MBDRC_HEADER_WORDS + 14:db.MBDRC_HEADER_WORDS + 28]
+        self.assertEqual(emp, db._FLAT * 2)
+        self.assertEqual(deemp[7:], db._FLAT)
+        # The quantized biquad has the notch response
+        a2, a1, b2, b1, b0 = (v / 2 ** 30 for v in deemp[:5])
+        z = np.exp(-2j * np.pi * 500.0 / 48000)
+        h = (b0 + b1 * z + b2 * z * z) / (1 - a1 * z - a2 * z * z)
+        self.assertAlmostEqual(20 * np.log10(abs(h)), -9.0, places=2)
+        with self.assertRaises(ValueError):
+            db.notch_words([notch] * 3)
+
+    def test_design_blob_has_notch(self):
+        levels = [-30.0 + 3 * i for i in range(11)]
+        pts = []
+        for f in thd.band_freqs(100, 10000):
+            lim = -18.0 if f < 400 else (-24.0 if f == 1000 else None)
+            for lv in levels:
+                if lim is not None and lv > lim:
+                    pts.append(thd.ThdPoint(f, lv, thd.FAIL, 0.1, 0.1))
+                    break
+                pts.append(thd.ThdPoint(f, lv, thd.PASS, 0.01, 0.01))
+        res = thd.ThdResult(thd.band_freqs(100, 10000), levels, 3.0, "thdn", pts)
+        d = dd.propose(res, bands=2).recommended
+        self.assertTrue(d.notches)
+        self.assertEqual(words(db.design_blob(d))[10:][2], 1)

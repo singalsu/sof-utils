@@ -42,6 +42,11 @@ MIN_XOVER_RATIO = 2.0       # crossovers at least an octave apart
 XOVER_STEP = 2 ** (1 / 6)   # crossover search step
 GRID_STEP = 2 ** (1 / 12)   # frequency grid of the output check
 MAX_BANDS = 4               # the firmware supports 2 - 4 bands
+DEFAULT_IGNORE_DB = 40.0    # ignore the edge frequencies this far under 1 kHz
+NOTCH_MIN_DB = 6.0          # a limit this much under both neighbors gets a notch
+NOTCH_MAX_DB = 12.0
+NOTCH_Q = 4.0
+MAX_NOTCHES = 2             # the multiband DRC de-emphasis filter has two biquads
 RELEASE_ZONE = (0.09, 0.16, 0.42, 0.98)
 
 
@@ -221,6 +226,59 @@ def band_mags(f: Sequence[float], crossovers: Sequence[float], fs: int = FS) -> 
     raise ValueError("1 - 4 bands are supported")
 
 
+# --- Notches ----------------------------------------------------------------
+
+@dataclass
+class Notch:
+    """A peaking cut for a narrow dip of the distortion limit, applied in
+    the multiband DRC de-emphasis filter after the band sum. It must be
+    after the DRC: a cut before a compressor is undone by its gain."""
+
+    freq: float
+    gain_db: float              # negative
+    q: float = NOTCH_Q
+
+    def ba(self, fs: int = FS) -> Tuple[List[float], List[float]]:
+        """The biquad (b, a), a0 = 1, of the RBJ cookbook peaking EQ."""
+        amp = 10 ** (self.gain_db / 40)
+        w0 = 2 * math.pi * self.freq / fs
+        alpha = math.sin(w0) / (2 * self.q)
+        cw = math.cos(w0)
+        a0 = 1 + alpha / amp
+        b = [(1 + alpha * amp) / a0, -2 * cw / a0, (1 - alpha * amp) / a0]
+        a = [1.0, -2 * cw / a0, (1 - alpha / amp) / a0]
+        return b, a
+
+    def response_db(self, f: Sequence[float], fs: int = FS) -> np.ndarray:
+        """Magnitude response in dB."""
+        b, a = self.ba(fs)
+        z = np.exp(-2j * np.pi * np.asarray(f, dtype=float) / fs)
+        h = (b[0] + b[1] * z + b[2] * z * z) / (a[0] + a[1] * z + a[2] * z * z)
+        return 20 * np.log10(np.abs(h))
+
+
+def find_notches(freqs: Sequence[float], levels: Sequence[float],
+                 max_notches: int = MAX_NOTCHES) -> List[Notch]:
+    """Narrow dips of the allowed levels: a frequency whose level is at
+    least NOTCH_MIN_DB under both neighbors gets a peaking cut of that
+    depth, at most NOTCH_MAX_DB, so the output at the dip is that much
+    lower and the DRC can treat it like its neighbors. The deepest dips
+    first, not next to each other."""
+    cands = []
+    for i in range(1, len(freqs) - 1):
+        depth = min(levels[i - 1], levels[i + 1]) - levels[i]
+        if depth >= NOTCH_MIN_DB:
+            cands.append((depth, i))
+    out: List[Notch] = []
+    used: List[int] = []
+    for depth, i in sorted(cands, reverse=True):
+        if len(out) >= max_notches or any(abs(i - j) < 2 for j in used):
+            continue
+        out.append(Notch(float(freqs[i]), -min(depth, NOTCH_MAX_DB)))
+        used.append(i)
+    return sorted(out, key=lambda n: n.freq)
+
+
 # --- Design -----------------------------------------------------------------
 
 @dataclass
@@ -260,6 +318,7 @@ class Design:
     eq_loss_db: float = 0.0     # the part of boost_db that restores the EQ loss
     eq: bool = False            # the output is through the EQ
     input_db: np.ndarray = field(default_factory=lambda: np.zeros(0))  # highest DRC input
+    notches: List["Notch"] = field(default_factory=list)  # in the de-emphasis filter
 
     @property
     def num_bands(self) -> int:
@@ -297,6 +356,8 @@ class DesignOptions:
     eq_loss_db: float = 0.0              # programme level loss of the EQ before the DRC
     eq_f: Optional[Sequence[float]] = None   # EQ magnitude response
     eq_db: Optional[Sequence[float]] = None
+    notch: bool = True                   # notches for narrow dips in multiband designs
+    ignore_db: float = DEFAULT_IGNORE_DB     # 0 keeps all frequencies
 
     @property
     def total_boost_db(self) -> float:
@@ -307,22 +368,46 @@ class DesignOptions:
         """The highest DRC input of each frequency, a full scale sine
         through the EQ, at most 0 dBFS."""
         f = np.asarray(f, dtype=float)
-        if self.eq_f is None or self.eq_db is None:
-            return np.zeros(f.size)
-        h = np.interp(np.log10(f), np.log10(np.asarray(self.eq_f, dtype=float)),
-                      np.asarray(self.eq_db, dtype=float))
+        h = np.zeros(f.size)
+        if self.eq_f is not None and self.eq_db is not None:
+            h = np.interp(np.log10(f), np.log10(np.asarray(self.eq_f, dtype=float)),
+                          np.asarray(self.eq_db, dtype=float))
         return np.minimum(h, 0.0)
 
 
-def allowed_levels(res: "thd.ThdResult", margin_db: float
+def ignored_freqs(res: "thd.ThdResult", ignore_db: float) -> Tuple[List[float], List[str]]:
+    """The lowest and highest frequencies whose response is ``ignore_db``
+    or more under 1 kHz, e.g. the bass a small speaker does not play. Only
+    the ends of the range are ignored. Returns the frequencies and notes."""
+    if ignore_db <= 0:
+        return [], []
+    resp = thd.response_db(res)
+    fr = [f for f in res.freqs if f in resp]
+    out: List[float] = []
+    for seq in (fr, fr[::-1]):
+        for f in seq:
+            if resp[f] > -ignore_db:
+                break
+            out.append(f)
+    notes = []
+    if out:
+        notes.append("ignored, the response is under 1 kHz by " + ", ".join(
+            f"{resp[f]:.0f} dB at {f:g} Hz" for f in sorted(out)))
+    return sorted(set(out)), notes
+
+
+def allowed_levels(res: "thd.ThdResult", margin_db: float, ignore_db: float = 0.0
                    ) -> Tuple[List[float], List[float], List[str]]:
     """The allowed output of each measured frequency at full scale input:
     the distortion limit less the margin, or the highest measured level
     where the threshold was not reached, at most 0 dBFS. Returns the
     frequencies, levels and the notes for frequencies without a limit."""
-    freqs, levels, notes = [], [], []
+    freqs, levels = [], []
+    ignored, notes = ignored_freqs(res, ignore_db)
     lowest = min(res.levels_db) if res.levels_db else 0.0
     for lim in res.limits():
+        if lim.freq in ignored:
+            continue
         if lim.reason == "no clean tone":
             notes.append(f"{lim.freq:g} Hz has no clean measurement, it is not used")
             continue
@@ -413,19 +498,27 @@ def _make_band(lower: float, xs: np.ndarray, allowed_db: np.ndarray,
 
 
 def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
-                 opt: DesignOptions, max_iter: int = 40) -> Design:
+                 opt: DesignOptions, max_iter: int = 40,
+                 notches: Sequence[Notch] = ()) -> Design:
     """Design the band DRCs for the given crossover frequencies so that the
-    output for a full scale sine through the EQ stays under the allowed
-    levels ``a`` at the grid frequencies ``g``.
+    output for a full scale sine through the EQ, the bands and the
+    ``notches`` after them stays under the allowed levels ``a`` at the grid
+    frequencies ``g``.
 
     The threshold of each band is solved for its own frequencies, those
     where it is the strongest band, and lowered where the outputs of the
-    bands add up over the allowed level."""
+    bands add up over the allowed level. A notch lowers the output after
+    the bands, the bands may give that much more at its frequency."""
     xo = sorted(float(v) for v in crossovers)
     mags = band_mags(g, xo, opt.fs)
     nb = mags.shape[0]
     x_db = opt.input_db(g)
     x_in = 10 ** (x_db / 20)
+    notch_db = np.zeros(g.size)
+    for n in notches:
+        notch_db = notch_db + n.response_db(g, opt.fs)
+    a_out = a
+    a = a - notch_db          # the allowed band sum before the notches
     dom = np.argmax(mags, axis=0)
     own = []
     for b in range(nb):
@@ -453,8 +546,9 @@ def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
             b = int(np.argmax(out[:, i]))
             dec[b] = max(dec[b], excess[i])
         delta = delta + dec + 0.05
-    return Design(bands, xo, opt.total_boost_db, g, a, y, eq_loss_db=opt.eq_loss_db,
-                  eq=opt.eq_db is not None, input_db=x_db)
+    return Design(bands, xo, opt.total_boost_db, g, a_out, y + notch_db,
+                  eq_loss_db=opt.eq_loss_db,
+                  eq=opt.eq_db is not None, input_db=x_db, notches=list(notches))
 
 
 def _segments(levels: Sequence[float], freqs: Sequence[float], nb: int) -> Optional[List[float]]:
@@ -508,7 +602,8 @@ def _valid(xo: Sequence[float], f_lo: float, f_hi: float) -> bool:
 
 
 def design_multiband(nb: int, freqs: Sequence[float], levels: Sequence[float],
-                     opt: DesignOptions, prev: Optional[Design] = None) -> Optional[Design]:
+                     opt: DesignOptions, prev: Optional[Design] = None,
+                     notches: Sequence[Notch] = ()) -> Optional[Design]:
     """Design a DRC with ``nb`` bands (1 = single band DRC). The crossovers
     start from the segmentation of the limits, or from the crossovers of
     ``prev``, a design with one band less, with one crossover added, and
@@ -519,7 +614,12 @@ def design_multiband(nb: int, freqs: Sequence[float], levels: Sequence[float],
         return design_bands([], g, a, opt)
     f_lo, f_hi = min(freqs), max(freqs)
     seeds = []
-    xo = _segments(levels, freqs, nb)
+    # The segmentation sees a notched dip at the level of its neighbors
+    seg = list(levels)
+    for n in notches:
+        if n.freq in freqs:
+            seg[list(freqs).index(n.freq)] -= n.gain_db
+    xo = _segments(seg, freqs, nb)
     if xo is not None and _valid(xo, f_lo, f_hi):
         seeds.append(xo)
     if prev is not None and prev.num_bands == nb - 1:
@@ -528,7 +628,7 @@ def design_multiband(nb: int, freqs: Sequence[float], levels: Sequence[float],
             cand = sorted(list(prev.crossovers) + [f_lo * XOVER_STEP ** i])
             if _valid(cand, f_lo, f_hi):
                 seeds.append(cand)
-    starts = [design_bands(x, g, a, opt) for x in seeds]
+    starts = [design_bands(x, g, a, opt, notches=notches) for x in seeds]
     starts = [d for d in starts if d.excess_db <= 0.05]
     if not starts:
         return None
@@ -544,7 +644,7 @@ def design_multiband(nb: int, freqs: Sequence[float], levels: Sequence[float],
                 cand[j] = cand[j] * XOVER_STEP ** step
                 if not _valid(cand, f_lo, f_hi):
                     continue
-                d = design_bands(cand, g, a, opt)
+                d = design_bands(cand, g, a, opt, notches=notches)
                 if d.excess_db <= 0.05 and d.unused_db < best.unused_db - 0.01:
                     best = d
                     improved = True
@@ -571,13 +671,15 @@ def propose(res: "thd.ThdResult", opt: Optional[DesignOptions] = None,
     mean unused output range is within ``band_tol_db`` of the best, or the
     design with ``bands`` bands."""
     opt = opt or DesignOptions()
-    freqs, levels, notes = allowed_levels(res, opt.margin_db)
+    freqs, levels, notes = allowed_levels(res, opt.margin_db, opt.ignore_db)
+    notches = find_notches(freqs, levels) if opt.notch else []
     if len(freqs) < 2:
         raise ValueError("At least two frequencies with a measurement are needed")
     limited = any(lim.reason not in ("not reached", "no clean tone") for lim in res.limits())
     designs: List[Design] = []
     for nb in range(1, MAX_BANDS + 1):
-        d = design_multiband(nb, freqs, levels, opt, designs[-1] if designs else None)
+        d = design_multiband(nb, freqs, levels, opt, designs[-1] if designs else None,
+                             notches if nb > 1 else ())
         if d is not None:
             designs.append(d)
         elif bands == nb:
@@ -600,6 +702,9 @@ def describe(design: Design) -> List[str]:
              f"{boost}"]
     if design.crossovers:
         lines.append("  crossovers " + ", ".join(f"{v:.0f} Hz" for v in design.crossovers))
+    for n in design.notches:
+        lines.append(f"  notch {n.freq:g} Hz {n.gain_db:+.1f} dB Q {n.q:g} after the bands "
+                     "(de-emphasis filter)")
     edges = [0.0] + list(design.crossovers) + [math.inf]
     for i, b in enumerate(design.bands):
         rng = f"{edges[i]:.0f} - {edges[i + 1]:.0f} Hz" if math.isfinite(edges[i + 1]) \
