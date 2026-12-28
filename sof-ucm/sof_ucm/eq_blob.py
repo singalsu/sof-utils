@@ -161,14 +161,25 @@ def payload_words(words: Sequence[int]) -> List[int]:
     return list(words)
 
 
+# Multiband DRC in control names and blob paths, e.g. "MBDRC bytes" or
+# "multiband_drc/default.bin"
+_MBDRC_RE = re.compile(r"(?:MB|MULTIBAND[ _-]?)DRC(?![A-Z])")
+
+
 def name_tags(name: str) -> FrozenSet[str]:
-    """Return the ``IIR`` / ``FIR`` / ``DRC`` / ``TDFB`` type tags found in a name.
+    """Return the ``IIR`` / ``FIR`` / ``DRC`` / ``MBDRC`` / ``TDFB`` type tags in a name.
 
     A tag counts only when no letter follows it, so ``EQFIR`` and
     ``EQIIR1.0`` match but ``firmware`` or ``first`` of a path do not.
+    A multiband DRC name gives the ``MBDRC`` tag and not ``DRC``.
     """
     up = name.upper()
-    return frozenset(t for t in ("IIR", "FIR", "DRC", "TDFB") if re.search(t + r"(?![A-Z])", up))
+    tags = set()
+    if _MBDRC_RE.search(up):
+        tags.add("MBDRC")
+        up = _MBDRC_RE.sub(" ", up)
+    tags.update(t for t in ("IIR", "FIR", "DRC", "TDFB") if re.search(t + r"(?![A-Z])", up))
+    return frozenset(tags)
 
 
 def parse_cset_tlv_arg(arg: str) -> Optional[Tuple[str, str]]:

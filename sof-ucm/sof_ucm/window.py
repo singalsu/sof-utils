@@ -267,7 +267,7 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         tbar.append(self.sudo_chk)
 
         plot_blob_btn = Gtk.Button(label="Plot Blob…")
-        plot_blob_btn.set_tooltip_text("Decode and plot a local EQ IIR / EQ FIR / DRC blob (.bin or sof-ctl .txt)")
+        plot_blob_btn.set_tooltip_text("Decode and plot a local EQ IIR / EQ FIR / DRC / MBDRC / TDFB blob (.bin or sof-ctl .txt)")
         plot_blob_btn.connect("clicked", self._on_open_blob_clicked)
         tbar.append(plot_blob_btn)
 
@@ -1340,7 +1340,7 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
             self._refresh_current_card()
 
     # -----------------------------------------------------------------
-    # EQ IIR / EQ FIR / DRC blob decode and plot
+    # EQ IIR / EQ FIR / DRC / MBDRC / TDFB blob decode and plot
     # -----------------------------------------------------------------
     def _show_blob(self, data: bytes, title: str, name_hint: str) -> Optional[BlobPlotWindow]:
         """Decode and plot a blob, ``name_hint`` selects the blob type. The
@@ -1412,7 +1412,7 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
 
     def _on_open_blob_clicked(self, _btn: Gtk.Button) -> None:
         dlg = Gtk.FileDialog()
-        dlg.set_title("Select EQ IIR / EQ FIR / DRC Blob (.bin or .txt)")
+        dlg.set_title("Select EQ IIR / EQ FIR / DRC / MBDRC / TDFB Blob (.bin or .txt)")
         dlg.open(self, None, self._on_blob_chosen)
 
     def _on_blob_chosen(self, dlg: Gtk.FileDialog, res: object) -> None:
