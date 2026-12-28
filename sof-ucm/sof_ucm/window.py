@@ -44,6 +44,7 @@ from .blob_plot import BlobPlotWindow
 from .eq_blob import EqBlobError
 from .sof_blob import cset_tlv_name_hint, decode_sof_blob
 from .graph_canvas import UcmGraphCanvas
+from .gtk_util import scrollable_row
 from .layout import layout_end_to_end_graph
 from .left_panes import LeftUcmPanel
 from .model import (
@@ -207,6 +208,9 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         hbar.pack_start(self.connect_btn)
 
         self.card_combo = Gtk.ComboBoxText()
+        for cell in self.card_combo.get_cells():
+            cell.set_property("ellipsize", Pango.EllipsizeMode.END)
+            cell.set_property("width-chars", 16)
         self.card_combo.connect("changed", self._on_card_combo_changed)
         hbar.pack_start(self.card_combo)
 
@@ -214,7 +218,6 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         self.sudo_chk.set_active(self.use_sudo_debugfs)
         self.sudo_chk.set_tooltip_text("Use passwordless sudo (-n) to read /sys/kernel/debug/asoc")
         self.sudo_chk.connect("toggled", lambda c: setattr(self, "use_sudo_debugfs", c.get_active()))
-        hbar.pack_start(self.sudo_chk)
 
         # Right side: UCM & View actions
         save_btn = Gtk.Button(label="Save / Export…")
@@ -239,7 +242,6 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         self.record_btn = Gtk.ToggleButton(label="● Record -> UCM")
         self.record_btn.set_tooltip_text("Record kcontrol slider/switch changes into selected Device EnableSequence")
         self.record_btn.connect("toggled", lambda b: setattr(self, "record_to_ucm", b.get_active()))
-        hbar.pack_end(self.record_btn)
 
         # -----------------------------------------------------------------
         # Secondary Toolbar: Topology, UCM Dir, View Controls
@@ -262,6 +264,7 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         ucm_dir_btn = Gtk.Button(label="UCM Dir…")
         ucm_dir_btn.connect("clicked", self._on_choose_ucm_dir_clicked)
         tbar.append(ucm_dir_btn)
+        tbar.append(self.sudo_chk)
 
         plot_blob_btn = Gtk.Button(label="Plot Blob…")
         plot_blob_btn.set_tooltip_text("Decode and plot a local EQ IIR / EQ FIR / DRC blob (.bin or sof-ctl .txt)")
@@ -292,8 +295,9 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         refresh_btn = Gtk.Button(label="Refresh Live")
         refresh_btn.connect("clicked", lambda _b: self._refresh_current_card())
         tbar.append(refresh_btn)
+        tbar.append(self.record_btn)
 
-        root_vbox.append(tbar)
+        root_vbox.append(scrollable_row(tbar))
 
         # -----------------------------------------------------------------
         # 3-Pane Body: Left (UCM/Audio Stack) | Center (Pipeline Graph + Bottom Log) | Right (UCM Editor/Node/Kctl)
@@ -356,6 +360,7 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         self.hpaned_inner.set_start_child(center_frame)
 
         self.center_notebook = Gtk.Notebook()
+        self.center_notebook.set_scrollable(True)
         self.center_notebook.set_vexpand(True)
         self.center_notebook.set_hexpand(True)
         self.center_notebook.set_show_border(False)

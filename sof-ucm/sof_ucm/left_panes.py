@@ -7,7 +7,7 @@ from typing import Callable, Optional, Set
 import gi
 
 gi.require_version("Gtk", "4.0")
-from gi.repository import Gtk
+from gi.repository import Gtk, Pango
 
 from .model import (
     MachineAudioSnapshot,
@@ -50,6 +50,7 @@ class LeftUcmPanel(Gtk.Box):
         self._suppress_signals: bool = False
 
         self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
         self.notebook.set_vexpand(True)
         self.notebook.set_hexpand(True)
 
@@ -81,6 +82,7 @@ class LeftUcmPanel(Gtk.Box):
         self.ucm_info_lbl = Gtk.Label(label="Devices (check to trace on graph)", xalign=0.0)
         self.ucm_info_lbl.set_hexpand(True)
         self.ucm_info_lbl.add_css_class("heading")
+        self.ucm_info_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         dev_hdr.append(self.ucm_info_lbl)
 
         add_dev_btn = Gtk.Button(label="+ Device")

@@ -244,7 +244,7 @@ class RightUcmInspector(Gtk.Box):
         on_plot_blob_file: Optional[Callable[[str, str], None]] = None,
     ):
         super().__init__(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        self.set_size_request(340, -1)
+        self.set_size_request(280, -1)
         self.set_margin_start(4)
         self.set_margin_end(6)
         self.set_margin_top(6)
@@ -314,6 +314,7 @@ class RightUcmInspector(Gtk.Box):
 
         # Notebook: Tab 0 = UCM Section Editor, Tab 1 = Graph Node / Kcontrol Details
         self.notebook = Gtk.Notebook()
+        self.notebook.set_scrollable(True)
         self.notebook.set_vexpand(True)
         self.notebook.set_hexpand(True)
 

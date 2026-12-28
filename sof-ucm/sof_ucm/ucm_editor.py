@@ -114,9 +114,11 @@ class UcmTextEditor(Gtk.Box):
         self.path_lbl = Gtk.Label(label=rel_path, xalign=0.0)
         self.path_lbl.add_css_class("heading")
         self.path_lbl.set_hexpand(True)
+        self.path_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
         bar.append(self.path_lbl)
 
         self.status_lbl = Gtk.Label(label="Valid UCM2 syntax")
+        self.status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         bar.append(self.status_lbl)
 
         apply_btn = Gtk.Button(label="Apply to UCM Model")
