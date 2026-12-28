@@ -6,7 +6,8 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from typing import List, Optional
+from dataclasses import dataclass
+from typing import Callable, List, Optional
 
 from . import __version__
 from .levy_sm import LevySmOptions
@@ -127,10 +128,22 @@ def _plot(spec, path: str) -> None:
     print(f"Wrote {path}")
 
 
-def cmd_measure(args, design_after: bool = False) -> Optional[str]:
-    """Run the measurement, return the response text file path, an empty
-    string after a successful --dry-run and None on failure."""
-    from . import devices, measure, prep
+@dataclass
+class _Devices:
+    target: object
+    speaker: str
+    mic: str
+    rec_format: str
+    mic_channels: int
+    vendor: str
+    product: str
+    meas_id: str
+
+
+def _detect_devices(args, unique_id: Callable[[str, str], str]) -> Optional[_Devices]:
+    """Detect the speaker and microphone, print them and return them, None
+    on failure. ``unique_id(dir, base)`` makes the default measurement id."""
+    from . import devices
     from .target import Target
 
     target = Target(args.ssh)
@@ -152,18 +165,33 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
     if not meas_id:
         parts = [devices.sanitize_id(s) for s in (vendor, product) if devices.sanitize_id(s)]
         meas_id = "_".join(parts + [devices.mic_tag(mic, mic_hw)]) or "unknown"
-        meas_id = measure.unique_id(args.dir, meas_id)
+        meas_id = unique_id(args.dir, meas_id)
     print(f"Target       : {target.name}")
     print(f"DMI          : {vendor or '<unknown>'} / {product or '<unknown>'}")
     print(f"Speaker      : {spk_hw}  ({spk.card_name + ', ' + spk.reason if spk else 'override'})")
     print(f"Microphone   : {mic_hw}  ({mic.card_name + ', ' + mic.reason if mic else 'override'})")
     print(f"Rec format   : {rec_fmt}, {nch} channels")
-    print(f"Mic cal file : {args.cal or '<none>'}")
+    if hasattr(args, "cal"):
+        print(f"Mic cal file : {args.cal or '<none>'}")
     print(f"Id           : {meas_id}")
     if mic is not None and devices.is_webcam(mic.card_name):
         print("Warning: the microphone looks like a webcam, consider --mic hw:C,D")
     if mic is None or not devices.is_measurement_mic(mic.card_name + " " + mic.card_id):
         print("Note: no calibrated measurement microphone (UMM-6/UMIK/MiniDSP) detected")
+    return _Devices(target, spk_hw, mic_hw, rec_fmt, nch, vendor, product, meas_id)
+
+
+def cmd_measure(args, design_after: bool = False) -> Optional[str]:
+    """Run the measurement, return the response text file path, an empty
+    string after a successful --dry-run and None on failure."""
+    from . import measure, prep
+
+    dev = _detect_devices(args, measure.unique_id)
+    if dev is None:
+        return None
+    target, spk_hw, mic_hw = dev.target, dev.speaker, dev.mic
+    rec_fmt, nch, meas_id = dev.rec_format, dev.mic_channels, dev.meas_id
+    vendor, product = dev.vendor, dev.product
     if getattr(args, "dry_run", False):
         return ""
     if args.prep:
