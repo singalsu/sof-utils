@@ -81,6 +81,57 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                    help="blob directory used in the UCM product configuration")
 
 
+def _add_thd_args(p: argparse.ArgumentParser) -> None:
+    from . import thd
+    p.add_argument("--ssh", metavar="USER@HOST", help="measure a device over SSH")
+    p.add_argument("--speaker", metavar="hw:C,D", help="speaker PCM (default: detect)")
+    p.add_argument("--mic", metavar="hw:C,D", help="microphone PCM (default: detect)")
+    p.add_argument("--speaker-channels", type=int, default=2, metavar="N",
+                   help="speaker PCM channels (default: 2)")
+    p.add_argument("--play-channel", type=int, metavar="N",
+                   help="play only on channel N (default: all channels)")
+    p.add_argument("--mic-channels", type=int, metavar="N",
+                   help="microphone channels (default: probe)")
+    p.add_argument("--rec-fmt", metavar="FMT", help="capture format (default: probe)")
+    p.add_argument("--endpoint", default="speaker",
+                   help="endpoint of the SOF gain controls (default: speaker)")
+    p.add_argument("--no-prep", action="store_true",
+                   help="keep the SOF playback EQ and DRC processing, by default the EQs "
+                        "of the speaker card are set to pass-through and the DRC switches "
+                        "off (not restored)")
+    p.add_argument("--no-volume", action="store_true",
+                   help="keep the SOF gains, by default they are set to the maximum during "
+                        "the measurement and restored after it")
+    p.add_argument("--f-min", type=float, default=thd.DEFAULT_F_MIN, metavar="HZ",
+                   help=f"lowest frequency (default: {thd.DEFAULT_F_MIN:g})")
+    p.add_argument("--f-max", type=float, default=thd.DEFAULT_F_MAX, metavar="HZ",
+                   help=f"highest frequency (default: {thd.DEFAULT_F_MAX:g})")
+    p.add_argument("--octave", action="store_true",
+                   help="octave band frequencies instead of 1/3 octave")
+    p.add_argument("--freqs", metavar="HZ,HZ,...", help="comma separated frequencies, "
+                   "overrides --f-min, --f-max and --octave")
+    p.add_argument("--levels", default=thd.DEFAULT_LEVELS, metavar="START:STOP:STEP",
+                   help=f"sine peak levels in dBFS, a range or a comma separated list "
+                        f"(default: {thd.DEFAULT_LEVELS})")
+    p.add_argument("--threshold", type=float, default=thd.DEFAULT_THRESHOLD_PCT, metavar="PCT",
+                   help=f"distortion threshold in percent (default: "
+                        f"{thd.DEFAULT_THRESHOLD_PCT:g})")
+    p.add_argument("--metric", choices=("thdn", "thd"), default="thdn",
+                   help="distortion measure compared to the threshold (default: thdn)")
+    p.add_argument("--no-confirm", action="store_true",
+                   help="stop a frequency at the first burst over the threshold, by default "
+                        "it is played again at the same level to rule out a noise transient")
+    p.add_argument("--dir", default="sof_eq_data", help="data directory (default: sof_eq_data)")
+    p.add_argument("--id", dest="meas_id", help="measurement id (default: DMI vendor, product "
+                   "and microphone)")
+    p.add_argument("--no-plots", action="store_true", help="do not write PNG plots")
+    p.add_argument("--dry-run", action="store_true", help="show the devices and the sweep "
+                   "and exit")
+    p.add_argument("--yes", action="store_true", help="start without asking")
+    p.add_argument("--simulate", action="store_true",
+                   help="measure a simulated speaker, no devices are used")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser."""
     ap = argparse.ArgumentParser(
@@ -112,6 +163,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--vendor", help="DMI sys_vendor (default: read from the device)")
     p.add_argument("--product", help="DMI product_name (default: read from the device)")
 
+    p = sub.add_parser("thd", help="measure the speaker distortion limits with a stepped "
+                       "sine level and frequency sweep",
+                       description="Play sine bursts at 1/3 octave frequencies with rising "
+                                   "levels and find the highest level of each frequency with "
+                                   "the distortion under the threshold. A frequency is not "
+                                   "played any more after it exceeds the threshold.")
+    _add_thd_args(p)
     p = sub.add_parser("selftest", help="check the MLS analysis with a simulated response")
 
     p = sub.add_parser("gui", help="start the GTK4 user interface")
@@ -429,6 +487,92 @@ def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
     return 0 if res.clip.margin_db >= 0 else 1
 
 
+def cmd_thd(args) -> int:
+    """Run the distortion sweep."""
+    from . import prep, thd
+    from .volume import MaxVolume
+
+    if args.freqs:
+        freqs = sorted(float(v) for v in args.freqs.split(",") if v.strip())
+    else:
+        freqs = thd.band_freqs(args.f_min, args.f_max, 1 if args.octave else 3)
+    if not freqs or min(freqs) < thd.F_BAND[0] or max(freqs) > thd.F_BAND[1] / 2:
+        print(f"Frequencies must be in {thd.F_BAND[0]:g} - {thd.F_BAND[1] / 2:g} Hz",
+              file=sys.stderr)
+        return 2
+    levels = thd.parse_levels(args.levels)
+    if args.threshold <= 0 or args.threshold >= 100:
+        print("The threshold must be between 0 and 100 %", file=sys.stderr)
+        return 2
+    if args.play_channel is not None and not 1 <= args.play_channel <= args.speaker_channels:
+        print(f"--play-channel must be 1 - {args.speaker_channels}", file=sys.stderr)
+        return 2
+    if args.simulate:
+        from .target import Target
+        dev = _Devices(Target(), "", "", "S16_LE", 1, "", "",
+                       args.meas_id or thd.unique_id(args.dir, "simulated"))
+        print("Target       : simulated speaker")
+    else:
+        dev = _detect_devices(args, thd.unique_id)
+        if dev is None:
+            return 1
+    print(f"Frequencies  : {len(freqs)}, {freqs[0]:g} - {freqs[-1]:g} Hz")
+    print(f"Levels       : {', '.join(f'{v:g}' for v in levels)} dBFS")
+    print(f"Threshold    : {thd.metric_name(args.metric)} {args.threshold:g} % "
+          f"({thd.pct_to_db(args.threshold):.1f} dB)")
+    print(f"Duration     : at most {thd.sweep_time_s(len(freqs), len(levels)):.0f} s of "
+          f"test signal")
+    if args.dry_run:
+        return 0
+    if not args.simulate and not args.yes and sys.stdin.isatty():
+        print(f"\nThe speaker plays sine bursts up to {levels[-1]:+g} dBFS"
+              f"{'' if args.no_volume else ' at the maximum volume'}. Protect your hearing.")
+        try:
+            input("Press Enter to start, Ctrl-C to cancel: ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return 1
+    cfg = thd.ThdConfig(speaker=dev.speaker, mic=dev.mic,
+                        speaker_channels=args.speaker_channels, play_channel=args.play_channel,
+                        mic_channels=dev.mic_channels, rec_format=dev.rec_format,
+                        freqs=freqs, levels_db=levels, threshold_pct=args.threshold,
+                        metric=args.metric, simulate=args.simulate,
+                        confirm=not args.no_confirm)
+    if args.simulate:
+        res = thd.measure_thd(dev.target, cfg)
+    else:
+        from .devices import card_of
+        if not args.no_prep:
+            try:
+                prep.prep_devices(dev.target, [dev.speaker], playback_only=True)
+            except prep.PrepError as e:
+                print(f"{e}, the measurement would include the DSP processing, use --no-prep "
+                      "to measure anyway", file=sys.stderr)
+                return 1
+        card = card_of(dev.speaker)
+        if args.no_volume or card is None:
+            if not args.no_volume:
+                print(f"Cannot set the volume of {dev.speaker}, give the PCM as hw:C,D",
+                      file=sys.stderr)
+                return 1
+            res = thd.measure_thd(dev.target, cfg)
+        else:
+            with MaxVolume(dev.target, card, args.endpoint):
+                res = thd.measure_thd(dev.target, cfg)
+    print()
+    for line in thd.report(res):
+        print(line)
+    for w in res.warnings:
+        print(f"Warning: {w}")
+    for fn in thd.save_result(res, args.dir, dev.meas_id):
+        print(f"Wrote {fn}")
+    if not args.no_plots:
+        from .plot import thd_specs
+        for stem, spec in thd_specs(res, dev.meas_id):
+            _plot(spec, os.path.join(args.dir, f"thd-{dev.meas_id}-{stem}.png"))
+    return 0
+
+
 def cmd_selftest() -> int:
     """Run the MLS self test."""
     from . import measure, mls
@@ -456,6 +600,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             if not txt:
                 return 1
             return cmd_design(args, [txt], None if args.no_plots else args.dir)
+        if args.cmd == "thd":
+            return cmd_thd(args)
         if args.cmd == "selftest":
             return cmd_selftest()
         if args.cmd == "gui":
