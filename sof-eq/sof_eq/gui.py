@@ -32,6 +32,7 @@ from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
 from .plot import PlotSpec, design_specs, draw_plot, measurement_spec, save_png  # noqa: E402
 from .target import Target, TargetError  # noqa: E402
+from .theme import apply_dark_theme  # noqa: E402
 from .ucm_conf import (UCM_BLOB_ROOT, blob_base_name, tarball_install_hint,  # noqa: E402
                        validate_dmi_field)
 
@@ -1057,6 +1058,7 @@ class SofEqApp(Gtk.Application):
     def do_activate(self) -> None:
         display = Gdk.Display.get_default()
         if display:
+            apply_dark_theme(display)
             provider = Gtk.CssProvider()
             load_css(provider, APP_CSS)
             Gtk.StyleContext.add_provider_for_display(display, provider,
