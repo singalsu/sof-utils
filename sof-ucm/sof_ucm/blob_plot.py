@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""GTK4 window that plots decoded SOF EQ IIR / EQ FIR / DRC / TDFB blobs.
+"""GTK4 window that plots decoded SOF EQ IIR / EQ FIR / DRC / MBDRC / TDFB blobs.
 
 EQ blobs are shown as the magnitude response of each audio channel versus
 frequency, DRC blobs as the static compression curve (output peak level
-versus input peak level in dBFS) and TDFB blobs as polar beam patterns.
+versus input peak level in dBFS), multiband DRC blobs as the crossover band
+responses and the static curve of each band DRC, and TDFB blobs as polar
+beam patterns.
 """
 
 from __future__ import annotations
@@ -27,6 +29,13 @@ from .eq_blob import (  # noqa: E402
     EqBlobError,
     channel_magnitudes_db,
     log_freqs,
+    magnitude_db,
+)
+from .mbdrc_blob import (  # noqa: E402
+    MbdrcBlob,
+    band_responses,
+    cascade_response,
+    crossover_freqs,
 )
 from .sof_blob import SofBlob, decode_sof_blob  # noqa: E402
 from .tdfb_blob import (  # noqa: E402
@@ -268,6 +277,15 @@ class BlobPlot(Gtk.DrawingArea):
             d = min(max(d, d_lo), d_hi)
             return y1 - (d - d_lo) / (d_hi - d_lo) * (y1 - y0)
 
+        # Curves continue past the plot edge into the clip instead of
+        # running along it. The loose limit only keeps the coordinates of
+        # values such as the -200 dB floor finite and small.
+        d_span = d_hi - d_lo
+
+        def dy_curve(d: float) -> float:
+            d = min(max(d, d_lo - 2.0 * d_span), d_hi + 2.0 * d_span)
+            return y1 - (d - d_lo) / d_span * (y1 - y0)
+
         def vline(x: float, color: str) -> None:
             cr.set_source_rgb(*_rgb(color))
             cr.move_to(x, y0)
@@ -363,9 +381,9 @@ class BlobPlot(Gtk.DrawingArea):
                 cr.set_line_width(2.0)
             for k, (xv, v) in enumerate(zip(spec.xs, cv.db)):
                 if k == 0:
-                    cr.move_to(fx(xv), dy(v))
+                    cr.move_to(fx(xv), dy_curve(v))
                 else:
-                    cr.line_to(fx(xv), dy(v))
+                    cr.line_to(fx(xv), dy_curve(v))
             cr.stroke()
             cr.restore()
         cr.restore()
@@ -402,12 +420,14 @@ class BlobPlot(Gtk.DrawingArea):
                 if colors[i] is None:
                     continue
                 v = cv.db[k]
-                cr.set_source_rgb(*_rgb(chrome["surface"]))
-                cr.arc(xh, dy(v), 5.5, 0, 2 * math.pi)
-                cr.fill()
-                cr.set_source_rgb(*_rgb(colors[i]))
-                cr.arc(xh, dy(v), 4.0, 0, 2 * math.pi)
-                cr.fill()
+                # No dot for a value off the plot, the readout shows it
+                if d_lo <= v <= d_hi:
+                    cr.set_source_rgb(*_rgb(chrome["surface"]))
+                    cr.arc(xh, dy(v), 5.5, 0, 2 * math.pi)
+                    cr.fill()
+                    cr.set_source_rgb(*_rgb(colors[i]))
+                    cr.arc(xh, dy(v), 4.0, 0, 2 * math.pi)
+                    cr.fill()
                 lines.append((colors[i], spec.hover_value(cv, spec.xs[k], v)))
             tw = max(cr.text_extents(t).x_advance for _c, t in lines) + 24
             th = 15 * len(lines) + 8
@@ -457,6 +477,137 @@ def describe_drc_blob(blob: DrcBlob, fs: int) -> str:
         f"attack {blob.attack_ms(fs):.1f} ms, release zones {zones} ms (at {fs / 1000:g} kHz),"
         f" pre-delay {1000.0 * blob.pre_delay_time:.1f} ms",
     ])
+
+
+# ---------------------------------------------------------------------------
+# Multiband DRC
+# ---------------------------------------------------------------------------
+
+# A response within this from 0 dB everywhere is flat
+FLAT_DB = 0.05
+
+# Default magnitude range of the multiband DRC crossover plot (dB)
+MBDRC_XOVER_DB_RANGE = (-40.0, 10.0)
+
+
+def _fmt_band_value(cv: PlotCurve, _x: float, y: float) -> str:
+    return f"{cv.channels}: {y:+.2f} dB"
+
+
+def mbdrc_crossover_spec(blob: MbdrcBlob, fs: float) -> PlotSpec:
+    """Plot setup for the crossover of a multiband DRC blob: the magnitude
+    response of each band, the emphasis and de-emphasis EQ when enabled and
+    the sum of the bands, with the crossover frequencies marked."""
+    freqs = log_freqs(fs, n=400)
+    bands = band_responses(blob, freqs, fs)
+    curves = [PlotCurve(label=blob.band_name(b), db=magnitude_db(bands[b]), channels=f"band {b}")
+              for b in range(blob.num_bands)]
+    if blob.enable_emp_deemp:
+        for what, where, bqs in (("emphasis", "before the crossover", blob.emphasis),
+                                 ("de-emphasis", "after the band sum", blob.deemphasis)):
+            db = magnitude_db(cascade_response(bqs, freqs, fs))
+            # A flat EQ draws on the 0 dB line over the band pass bands
+            flat = ", flat" if all(abs(v) < FLAT_DB for v in db) else ""
+            curves.append(PlotCurve(label=f"{what} EQ ({where}{flat})", db=db, channels=what))
+    total = [sum(h[i] for h in bands) for i in range(len(freqs))]
+    curves.append(PlotCurve(label="sum of bands", db=magnitude_db(total), reference=True))
+    markers = [(f, f"{f:.0f} Hz") for f in crossover_freqs(blob, fs)]
+    # Keep the pass bands and the emphasis EQ readable: the band stop band
+    # roll-off runs off the bottom, the range widens only for an EQ that
+    # goes beyond it.
+    y_lo, y_hi = MBDRC_XOVER_DB_RANGE
+    for cv in curves[blob.num_bands:]:
+        if not cv.reference:
+            y_lo = min(y_lo, 10.0 * math.floor(min(cv.db) / 10.0))
+    y_hi = max(y_hi, 10.0 * math.ceil(max(max(cv.db) for cv in curves) / 10.0))
+    return PlotSpec(xs=freqs, curves=curves, markers=markers, y_range=(y_lo, y_hi),
+                    hover_value=_fmt_band_value)
+
+
+def mbdrc_band_groups(blob: MbdrcBlob) -> List[Tuple[DrcBlob, List[int]]]:
+    """Group the bands that have the same DRC parameters, their curves
+    would draw on top of each other."""
+    groups: List[Tuple[DrcBlob, List[int]]] = []
+    for b, d in enumerate(blob.drc):
+        for g in groups:
+            if g[0] == d:
+                g[1].append(b)
+                break
+        else:
+            groups.append((d, [b]))
+    return groups
+
+
+def _band_group_name(blob: MbdrcBlob, bands: Sequence[int]) -> str:
+    if len(bands) == 1:
+        return blob.band_name(bands[0])
+    return "bands " + ",".join(str(b) for b in bands)
+
+
+def _fmt_band_drc_value(cv: PlotCurve, x: float, y: float) -> str:
+    return f"{cv.channels}: out {y:.1f} dBFS, gain {y - x:+.1f} dB"
+
+
+def mbdrc_drc_spec(blob: MbdrcBlob) -> PlotSpec:
+    """Plot setup for the band DRCs of a multiband DRC blob: the static curve
+    of each band (bands with the same parameters merged) and a 1:1 line."""
+    groups = mbdrc_band_groups(blob)
+    thresholds = [d.db_threshold for d, _b in groups if d.enabled]
+    x_lo = min([-90.0] + [10.0 * math.floor((t - 20.0) / 10.0) for t in thresholds])
+    n = int(round(-x_lo / 0.25))
+    xs = [x_lo + 0.25 * i for i in range(n + 1)]
+    curves: List[PlotCurve] = []
+    markers: List[Tuple[float, str]] = []
+    for d, bands in groups:
+        name = _band_group_name(blob, bands)
+        short = ("band " if len(bands) == 1 else "bands ") + ",".join(str(b) for b in bands)
+        if d.enabled:
+            label = f"{name}: threshold {d.db_threshold:.1f} dB, knee {d.db_knee:.1f} dB, ratio {d.ratio:.1f}"
+        else:
+            label = f"{name}: DRC disabled, pass-through"
+        curves.append(PlotCurve(label=label, db=static_curve_db(d, xs), channels=short))
+    if len(set(thresholds)) == 1:
+        markers.append((thresholds[0], "threshold"))
+    else:
+        for d, bands in groups:
+            if d.enabled:
+                markers.append((d.db_threshold, "thr " + ",".join(str(b) for b in bands)))
+    curves.append(PlotCurve(label="1:1", db=list(xs), reference=True))
+    ys = [v for cv in curves for v in cv.db]
+    y_lo = 10.0 * math.floor(min(min(ys), x_lo) / 10.0)
+    y_hi = 10.0 * math.ceil(max(max(ys), 0.0) / 10.0)
+    return PlotSpec(
+        xs=xs, curves=curves, x_log=False,
+        x_label="Band input peak level (dBFS)", y_label="Band output peak level (dBFS)",
+        y_range=(y_lo, y_hi), markers=markers,
+        hover_x=_fmt_level, hover_value=_fmt_band_drc_value,
+    )
+
+
+def describe_mbdrc_blob(blob: MbdrcBlob, fs: int) -> str:
+    """Multi-line text summary of a decoded multiband DRC blob at rate ``fs``.
+
+    As with the DRC, the attack and release times and the crossover
+    frequencies are designed for one sample rate and scale with ``fs``.
+    """
+    fcs = ", ".join(f"{f:.0f}" for f in crossover_freqs(blob, fs)) or "none found"
+    emp = "on, the bands see the emphasized signal" if blob.enable_emp_deemp else "off"
+    out = [
+        f"Multiband DRC: {blob.num_bands} bands, {blob.size} bytes, emphasis EQ {emp}",
+        f"crossover at {fcs} Hz (at {fs / 1000:g} kHz)",
+    ]
+    for d, bands in mbdrc_band_groups(blob):
+        name = _band_group_name(blob, bands)
+        if not d.enabled:
+            out.append(f"{name}: DRC disabled (pass-through)")
+            continue
+        zones = " / ".join(f"{v:.0f}" for v in d.release_zone_ms(fs))
+        out.append(
+            f"{name}: threshold {d.db_threshold:.1f} dB, knee {d.db_knee:.1f} dB, "
+            f"ratio {d.ratio:.1f}, master gain {d.master_gain_db:.2f} dB, "
+            f"attack {d.attack_ms(fs):.1f} ms, release zones {zones} ms, "
+            f"pre-delay {1000.0 * d.pre_delay_time:.1f} ms")
+    return "\n".join(out)
 
 
 # ---------------------------------------------------------------------------
@@ -767,29 +918,35 @@ def describe_tdfb_blob(blob: TdfbBlob) -> str:
 
 
 def describe_blob(blob: SofBlob, fs: int = 48000) -> str:
-    """Multi-line text summary of a decoded EQ, DRC or TDFB blob."""
+    """Multi-line text summary of a decoded EQ, DRC, MBDRC or TDFB blob."""
     if isinstance(blob, TdfbBlob):
         return describe_tdfb_blob(blob)
+    if isinstance(blob, MbdrcBlob):
+        return describe_mbdrc_blob(blob, fs)
     if isinstance(blob, DrcBlob):
         return describe_drc_blob(blob, fs)
     return describe_eq_blob(blob)
 
 
 def plot_spec_for(blob: SofBlob, fs: int) -> PlotSpec:
-    """Plot setup for a decoded EQ or DRC blob."""
+    """Plot setup for a decoded EQ, DRC or MBDRC blob (for MBDRC the crossover,
+    the band DRCs are in ``mbdrc_drc_spec()``)."""
     if isinstance(blob, DrcBlob):
         return drc_plot_spec(blob)
+    if isinstance(blob, MbdrcBlob):
+        return mbdrc_crossover_spec(blob, fs)
     return eq_plot_spec(blob, fs)
 
 
 class BlobPlotWindow(Gtk.Window):
-    """Top-level window showing a decoded EQ, DRC or TDFB blob and its plot."""
+    """Top-level window showing a decoded EQ, DRC, MBDRC or TDFB blob and its plot."""
 
     def __init__(self, parent: Optional[Gtk.Window], title: str, blob: SofBlob, fs: int = 48000) -> None:
         super().__init__(title=title)
         if parent is not None:
             self.set_transient_for(parent)
-        self.set_default_size(760, 560)
+        # A multiband DRC shows two plots: the crossover and the band DRCs
+        self.set_default_size(760, 900 if isinstance(blob, MbdrcBlob) else 560)
         self.blob = blob
         self.fs = fs
 
@@ -884,6 +1041,9 @@ class BlobPlotWindow(Gtk.Window):
 
         self.plot = BlobPlot()
         box.append(self.plot)
+        self.plot2 = BlobPlot()
+        self.plot2.set_visible(False)
+        box.append(self.plot2)
         self.polar = PolarPlot()
         self.polar.set_visible(False)
         box.append(self.polar)
@@ -914,8 +1074,12 @@ class BlobPlotWindow(Gtk.Window):
     def _update(self) -> None:
         self.info_lbl.set_text(describe_blob(self.blob, self.fs))
         is_tdfb = isinstance(self.blob, TdfbBlob)
+        is_mbdrc = isinstance(self.blob, MbdrcBlob)
         self.tdfb_row.set_visible(is_tdfb)
         self.plot.set_visible(not is_tdfb)
+        self.plot2.set_visible(is_mbdrc)
+        if is_mbdrc:
+            self.plot2.set_spec(mbdrc_drc_spec(self.blob))
         self.polar.set_visible(is_tdfb)
         if is_tdfb:
             self._fill_tdfb_angles()
