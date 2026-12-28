@@ -380,6 +380,8 @@ class ThdResult:
     points: List[ThdPoint] = field(default_factory=list)
     noise_db: float = math.nan
     warnings: List[str] = field(default_factory=list)
+    vendor: str = ""            # DMI sys_vendor and product_name of the device
+    product: str = ""
 
     def point(self, freq: float, level_db: float) -> Optional[ThdPoint]:
         for pt in self.points:
@@ -765,6 +767,8 @@ def write_csv(path: str, res: ThdResult) -> None:
                  f"noise_dbfs={_fmt(res.noise_db, 1)}\n")
         fh.write("# freqs_hz=" + ",".join(f"{f:g}" for f in res.freqs) + "\n")
         fh.write("# levels_dbfs=" + ",".join(f"{v:g}" for v in res.levels_db) + "\n")
+        if res.vendor or res.product:
+            fh.write(f"# vendor: {res.vendor}\n# product: {res.product}\n")
         for w in res.warnings:
             fh.write(f"# warning: {w}\n")
         wr = csv.writer(fh)
@@ -791,6 +795,9 @@ def read_csv(path: str) -> ThdResult:
     for line in lines:
         if line.startswith("# warning: "):
             warnings.append(line[len("# warning: "):])
+        elif line.startswith("# vendor: ") or line.startswith("# product: "):
+            k, v = line[2:].split(": ", 1)
+            meta[k] = v
         elif line.startswith("#"):
             for tok in line[1:].split():
                 if "=" in tok:
@@ -813,7 +820,8 @@ def read_csv(path: str) -> ThdResult:
     levels = [float(v) for v in meta.get("levels_dbfs", "").split(",") if v] or \
         sorted({p.level_db for p in rows})
     res = ThdResult(freqs, levels, float(meta.get("threshold_pct", DEFAULT_THRESHOLD_PCT)),
-                    meta.get("metric", "thdn"), rows, warnings=warnings)
+                    meta.get("metric", "thdn"), rows, warnings=warnings,
+                    vendor=meta.get("vendor", ""), product=meta.get("product", ""))
     nd = meta.get("noise_dbfs", "")
     res.noise_db = float(nd) if nd else math.nan
     return res
