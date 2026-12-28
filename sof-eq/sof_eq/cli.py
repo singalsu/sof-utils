@@ -122,6 +122,13 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                    "the sof-eq design of the device in --out)")
     p.add_argument("--eq-fir", metavar="FILE", help="EQ FIR blob in front of the DRC (default: "
                    "the sof-eq design of the device in --out)")
+    p.add_argument("--no-notch", action="store_true",
+                   help="no notches for narrow dips of the limits, by default a dip "
+                        f"{dd.NOTCH_MIN_DB:g} dB under both neighbors gets a notch after the "
+                        "bands of a multiband DRC")
+    p.add_argument("--ignore-db", type=float, default=dd.DEFAULT_IGNORE_DB, metavar="DB",
+                   help="ignore the lowest and highest frequencies whose response is DB or "
+                        f"more under 1 kHz, 0 keeps all (default: {dd.DEFAULT_IGNORE_DB:g})")
     p.add_argument("--no-eq", action="store_true",
                    help="design without the EQ, the boost is then over the DRC input level")
     p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
@@ -439,7 +446,8 @@ def cmd_drc(args) -> int:
     res = thd.read_csv(args.meas)
     meas_id = args.meas_id or _thd_id(args.meas)
     opt = dd.DesignOptions(margin_db=args.margin, knee=args.knee, ratio=args.ratio,
-                           boost_db=args.boost, band_tol_db=args.band_tol)
+                           boost_db=args.boost, band_tol_db=args.band_tol,
+                           notch=not args.no_notch, ignore_db=args.ignore_db)
     if args.ratio < 1 or args.knee < 0 or args.margin < 0 or args.boost < 0:
         print("The ratio must be at least 1 and the knee, margin and boost not negative",
               file=sys.stderr)

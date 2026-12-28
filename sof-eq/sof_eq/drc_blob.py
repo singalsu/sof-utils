@@ -172,12 +172,30 @@ def crossover_words(crossovers: Sequence[float], fs: int = FS) -> List[int]:
     return out
 
 
+def notch_words(notches, fs: int = FS) -> List[int]:
+    """The two de-emphasis biquads: the notches, pass-through for the rest."""
+    if len(notches) > NUM_EMP_BIQUADS:
+        raise ValueError(f"At most {NUM_EMP_BIQUADS} notches")
+    out: List[int] = []
+    for n in notches:
+        b, a = n.ba(fs)
+        out += ([quant(-a[2], 32, 30), quant(-a[1], 32, 30)]
+                + [quant(v, 32, 30) for v in (b[2], b[1], b[0])] + [0, 16384])
+    return out + _FLAT * (NUM_EMP_BIQUADS - len(notches))
+
+
 def pack_mbdrc_blob(bands: Sequence[Band], crossovers: Sequence[float], fs: int = FS,
-                    enable_emp_deemp: bool = False, ipc_ver: int = 4) -> bytes:
-    """The SOF multiband DRC blob, with the control and ABI headers."""
+                    enable_emp_deemp: bool = False, ipc_ver: int = 4,
+                    notches: Sequence = ()) -> bytes:
+    """The SOF multiband DRC blob, with the control and ABI headers. With
+    ``notches`` the emphasis filter passes through, the de-emphasis filter
+    after the band sum has the notches and both are enabled."""
     if not 1 <= len(bands) <= 4 or len(crossovers) != len(bands) - 1:
         raise ValueError("1 - 4 bands with one crossover frequency less are needed")
     emp, deemp = emphasis_words(fs)
+    if notches:
+        emp, deemp = _FLAT * NUM_EMP_BIQUADS, notch_words(notches, fs)
+        enable_emp_deemp = True
     xo = crossover_words(crossovers, fs)
     drc: List[int] = []
     for b in bands:
@@ -192,7 +210,7 @@ def design_blob(design: Design, fs: int = FS) -> bytes:
     design with 2 - 4 bands."""
     if design.num_bands == 1:
         return pack_drc_blob(design.bands[0], fs)
-    return pack_mbdrc_blob(design.bands, design.crossovers, fs)
+    return pack_mbdrc_blob(design.bands, design.crossovers, fs, notches=design.notches)
 
 
 # --- Outputs -----------------------------------------------------------------

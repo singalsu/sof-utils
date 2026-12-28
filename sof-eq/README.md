@@ -135,6 +135,21 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   design, the crossover bands and the static curves of the recommended
   design.
 
+- **Frequency range and notches**: the response of the speaker and the
+  microphone at each frequency comes from the `thd` measurement, the
+  captured fundamental less the played level. The lowest and highest
+  frequencies whose response is 40 dB or more under 1 kHz (`--ignore-db`,
+  0 keeps all) are left out of the design, e.g. the bass a small speaker
+  does not play. A narrow dip of the limits, a frequency 6 dB or more under
+  both neighbors, e.g. a rattle, gets a peaking cut of that depth (at most
+  12 dB, Q 4) in the de-emphasis filter of the multiband DRC, after the
+  band sum (`--no-notch` turns this off, at most two notches). The output
+  at the dip is then lower by the notch depth and the band around it does
+  not have to compress down to the dip. The notch must be after the DRC: a
+  cut before a compressor is undone by the compressor gain. The emphasis
+  filter passes through. The single band SOF DRC has no such filter and
+  is designed without notches.
+
 - **EQ before the DRC**: the SOF EQ IIR and FIR run before the DRC and
   mostly attenuate, the EQ level is set so that the programme signal does
   not clip. If the EQ blobs of the device are known, `drc` uses them: the
