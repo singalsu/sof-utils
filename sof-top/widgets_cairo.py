@@ -35,12 +35,12 @@ from backend import (
 
 
 # Color Palette (Dark High-Contrast Engineering Theme)
-BG_DARK = (0.07, 0.09, 0.12)
-PANEL_BG = (0.10, 0.12, 0.16)
-PANEL_BORDER = (0.20, 0.25, 0.32)
+BG_DARK = (0.09, 0.09, 0.09)
+PANEL_BG = (0.12, 0.12, 0.12)
+PANEL_BORDER = (0.25, 0.25, 0.25)
 GRID_LINE = (1.0, 1.0, 1.0, 0.08)
-TEXT_PRIMARY = (0.92, 0.94, 0.97)
-TEXT_MUTED = (0.58, 0.65, 0.74)
+TEXT_PRIMARY = (0.94, 0.94, 0.94)
+TEXT_MUTED = (0.64, 0.64, 0.64)
 ACCENT_GREEN = (0.18, 0.86, 0.48)
 ACCENT_CYAN = (0.20, 0.76, 0.95)
 ACCENT_AMBER = (0.96, 0.75, 0.20)
@@ -387,7 +387,7 @@ class UserDashboardRenderer:
             bh = max(11.0, row_h - 5.0)
             by = ry + 2.0
 
-            cr.set_source_rgb(0.05, 0.06, 0.08)
+            cr.set_source_rgb(0.06, 0.06, 0.06)
             cr.rectangle(bx, by, bw, bh)
             cr.fill()
 
@@ -594,7 +594,7 @@ class UserDashboardRenderer:
             mbh = max(11.0, m_row_h - 5.0)
             mby = my + 2.0
 
-            cr.set_source_rgb(0.05, 0.06, 0.08)
+            cr.set_source_rgb(0.06, 0.06, 0.06)
             cr.rectangle(mbx, mby, mbw, mbh)
             cr.fill()
 

@@ -60,36 +60,36 @@ from widgets_cairo import UserDashboardCairoWidget, UserDashboardRenderer
 
 DARK_CSS = b"""
 window, .main-bg {
-    background-color: #0d1117;
-    color: #e6edf3;
+    background-color: #111111;
+    color: #ececec;
 }
 headerbar {
-    background-color: #161b22;
-    color: #e6edf3;
-    border-bottom: 1px solid #30363d;
+    background-color: #1a1a1a;
+    color: #ececec;
+    border-bottom: 1px solid #353535;
 }
 .toolbar-box {
-    background-color: #161b22;
-    border-bottom: 1px solid #30363d;
+    background-color: #1a1a1a;
+    border-bottom: 1px solid #353535;
     padding: 6px 10px;
 }
 .status-bar {
-    background-color: #161b22;
-    border-top: 1px solid #30363d;
+    background-color: #1a1a1a;
+    border-top: 1px solid #353535;
     padding: 4px 10px;
     font-family: monospace;
     font-size: 12px;
 }
 button {
     background-image: none;
-    background-color: #21262d;
-    color: #e6edf3;
-    border: 1px solid #30363d;
+    background-color: #252525;
+    color: #ececec;
+    border: 1px solid #353535;
     border-radius: 5px;
     padding: 4px 10px;
 }
 button:hover {
-    background-color: #30363d;
+    background-color: #353535;
 }
 button:checked {
     background-color: #1f6feb;
@@ -104,28 +104,28 @@ windowcontrols button {
     padding: 4px;
 }
 windowcontrols button:hover {
-    background-color: #30363d;
+    background-color: #353535;
 }
 windowcontrols button image {
-    color: #e6edf3;
+    color: #ececec;
 }
 entry {
-    background-color: #0d1117;
-    color: #e6edf3;
-    border: 1px solid #30363d;
+    background-color: #111111;
+    color: #ececec;
+    border: 1px solid #353535;
     border-radius: 4px;
     font-family: monospace;
 }
 .mod-summary {
-    background-color: #161b22;
-    border-bottom: 1px solid #30363d;
+    background-color: #1a1a1a;
+    border-bottom: 1px solid #353535;
     padding: 6px 10px;
     font-family: monospace;
     font-size: 12px;
 }
 .mod-hdr {
-    background-color: #161b22;
-    border-bottom: 1px solid #30363d;
+    background-color: #1a1a1a;
+    border-bottom: 1px solid #353535;
     padding: 5px 10px;
     font-family: monospace;
     font-size: 12px;
