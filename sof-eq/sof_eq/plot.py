@@ -110,6 +110,14 @@ class PlotGeometry:
         d = min(max(d, self.d_lo), self.d_hi)
         return self.y1 - (d - self.d_lo) / (self.d_hi - self.d_lo) * (self.y1 - self.y0)
 
+    def fy_curve(self, d: float) -> float:
+        """Map a curve value to a canvas y coordinate. A value outside the
+        range continues past the plot edge into the clip instead of running
+        along it, the loose limit only keeps the coordinate finite."""
+        span = self.d_hi - self.d_lo
+        d = min(max(d, self.d_lo - 2.0 * span), self.d_hi + 2.0 * span)
+        return self.y1 - (d - self.d_lo) / span * (self.y1 - self.y0)
+
     def x_value(self, x: float) -> float:
         """Map a canvas x coordinate to a frequency."""
         return 10 ** (self.ta + (x - self.x0) / (self.x1 - self.x0) * (self.tb - self.ta))
@@ -274,9 +282,9 @@ def _stroke_curve(cr, g: PlotGeometry, spec: PlotSpec, cv: Curve, color, chrome)
             started = False
             continue
         if started:
-            cr.line_to(g.fx(xv), g.fy(yv))
+            cr.line_to(g.fx(xv), g.fy_curve(yv))
         else:
-            cr.move_to(g.fx(xv), g.fy(yv))
+            cr.move_to(g.fx(xv), g.fy_curve(yv))
             started = True
     cr.stroke()
     cr.restore()
@@ -301,13 +309,15 @@ def _draw_hover(cr, g: PlotGeometry, spec: PlotSpec, colors, chrome, hover_x: fl
         v = float(np.interp(math.log10(fh), np.log10(np.maximum(x, 1e-9)), y))
         if not math.isfinite(v):
             continue
+        lines.append((colors[i], f"{cv.label}: {v:+.1f} {spec.y_unit}"))
+        if not g.d_lo <= v <= g.d_hi:
+            continue
         cr.set_source_rgb(*rgb(chrome["surface"]))
         cr.arc(xh, g.fy(v), 5.5, 0, 2 * math.pi)
         cr.fill()
         cr.set_source_rgb(*rgb(colors[i]))
         cr.arc(xh, g.fy(v), 4.0, 0, 2 * math.pi)
         cr.fill()
-        lines.append((colors[i], f"{cv.label}: {v:+.1f} {spec.y_unit}"))
     tw = max(cr.text_extents(t).x_advance for _c, t in lines) + 24
     th = 15 * len(lines) + 8
     bx = xh + 10 if xh + 10 + tw < g.x1 else xh - 10 - tw
