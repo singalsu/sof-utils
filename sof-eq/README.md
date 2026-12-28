@@ -12,6 +12,10 @@ of the SOF firmware repository (`sof_mls_freq_resp.m`,
 helpers). The quantized biquads, the fitted IIR and the FIR shapes are the
 same as with the Octave tools.
 
+The `thd` command measures the distortion limits of the speaker with a
+stepped sine level and frequency sweep, the starting point for the setup
+of the SOF DRC or multiband DRC.
+
 ---
 
 ## Features
@@ -74,6 +78,36 @@ same as with the Octave tools.
   speaker card for listening and switched back to pass-through, and the
   playback DRC switched on and off.
 
+- **Distortion limits** (`sof-eq thd`): sine bursts at the 1/3 octave
+  frequencies of 100 Hz - 10 kHz (`--f-min`, `--f-max`, `--octave`,
+  `--freqs`) are played with levels rising from -30 to 0 dBFS in 3 dB steps
+  (`--levels`). All the frequencies of a level are played in one run, a
+  300 ms burst each with 200 ms of silence after it. A frequency whose
+  THD+N exceeds the threshold, 3 % by default (`--threshold`, `--metric
+  thd` for THD), or where the microphone clips, is not played at the
+  higher levels, so the speaker is not driven further into distortion at
+  that frequency. The short bursts keep the thermal stress of the speaker
+  and the noise exposure of the people near the device low. The noise of
+  the room and the microphone is measured before the bursts and its share
+  is removed from the THD+N; a burst whose noise alone is over the
+  threshold does not stop the frequency. THD+N is computed as in AES17,
+  relative to the total capture in 20 Hz - 20 kHz, and THD from the 2nd to
+  10th harmonic, with a Blackman-Harris window that tolerates the clock
+  drift of a USB microphone. By default the SOF EQs are set to
+  pass-through and the DRC switches off as with `--prep` (`--no-prep`
+  keeps them), and the SOF gains of the endpoint, e.g. `Pre Mixer Speaker
+  Playback Volume`, are set to the maximum and restored afterwards
+  (`--no-volume` keeps them), so the limits are in the dBFS scale of the
+  DRC output. Other playback volumes that are not at the maximum, e.g. of
+  a smart amplifier, are reported. The result is the highest level of
+  each frequency under the threshold, interpolated between the last
+  passed and the first failed level, written to `thd-<id>.csv` (every
+  frequency and level with the harmonics), `thd-<id>-limits.csv` and
+  plots of the distortion of each level, the limit and a heat map
+  (`thd-<id>-map.png`) of the distortion of every frequency and level with
+  the stopped and noisy points and the limit line; empty cells were not
+  played.
+
 ---
 
 ## Usage
@@ -99,6 +133,12 @@ same as with the Octave tools.
 
 # Check the MLS analysis with a simulated response:
 ./sof-eq selftest
+
+# Measure the speaker distortion limits of a device, play only the left
+# channel, or try the sweep with a simulated speaker:
+./sof-eq thd --ssh root@dut
+./sof-eq thd --ssh root@dut --play-channel 1 --threshold 1
+./sof-eq thd --simulate
 ```
 
 The vendor and product names are the DMI `sys_vendor` and `product_name`
@@ -152,6 +192,22 @@ Notes for the measurement:
   prints a warning outside it. Adjust the speaker volume control.
 - The programme signal phases are random, the EQ level can differ by a few
   tenths of a dB from the Octave tool design of the same measurement.
+
+Notes for the distortion measurement:
+
+- The sweep plays loud sine tones at the maximum volume, protect your
+  hearing. It asks for a confirmation unless `--yes` is given, and
+  Ctrl-C stops it, the SOF gains are then restored.
+- Place the microphone close to the speaker, e.g. 10 cm, so that the
+  bursts at -30 dBFS are well over the room noise, and keep the capture
+  peak under -1 dBFS at full scale; a clipping microphone stops the
+  frequency and is reported. The THD+N plot shows the noise floor as a
+  level dependent flat line at the lowest levels.
+- A smart amplifier with its own speaker protection or limiter can hide
+  the speaker limits. The limits are then those of the amplifier.
+- The short bursts find the excursion and distortion limits, not the
+  long term thermal limits, and sine tones are a starting point: verify
+  the DRC setup with music.
 
 ---
 

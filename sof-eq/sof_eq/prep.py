@@ -100,10 +100,11 @@ def bytes_size(target: Target, card: int, name: str) -> Optional[int]:
 
 
 def prep_passthrough(target: Target, card: int,
-                     log: Callable[[str], None] = print) -> List[str]:
+                     log: Callable[[str], None] = print,
+                     playback_only: bool = False) -> List[str]:
     """Program pass-through EQs and switch off DRC, MBDRC and TDFB on
-    ``card``. Returns the log lines. Raises PrepError if a control could not
-    be set."""
+    ``card``, with ``playback_only`` only the playback controls. Returns
+    the log lines. Raises PrepError if a control could not be set."""
     lines: List[str] = []
     errors: List[str] = []
 
@@ -118,6 +119,8 @@ def prep_passthrough(target: Target, card: int,
     try:
         tmp_fir = target.write_temp_file(eqblob.sofctl_text(fir).encode())
         ctls = list_controls(target, card)
+        if playback_only:
+            ctls = [c for c in ctls if "playback" in c[1].lower()]
         if not ctls:
             out(f"  (no IIR/FIR/DRC/MBDRC/TDFB controls found on card {card})")
         for numid, name in ctls:
@@ -244,7 +247,8 @@ def get_playback_drc(target: Target, card: int, endpoint: str = "speaker") -> Op
 
 
 def prep_devices(target: Target, pcms: List[str],
-                 log: Callable[[str], None] = print) -> List[int]:
+                 log: Callable[[str], None] = print,
+                 playback_only: bool = False) -> List[int]:
     """Prep the cards of the speaker and microphone PCMs, e.g. hw:0,0 and
     hw:0,6, each card once. With a laptop DMIC as the microphone this sets
     the capture IIR to pass-through and switches off the capture DRC and
@@ -263,5 +267,5 @@ def prep_devices(target: Target, pcms: List[str],
         if int(m.group(1)) not in cards:
             cards.append(int(m.group(1)))
     for card in cards:
-        prep_passthrough(target, card, log=log)
+        prep_passthrough(target, card, log=log, playback_only=playback_only)
     return cards
