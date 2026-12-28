@@ -43,13 +43,13 @@ CATEGORY_COLORS: Dict[str, Tuple[Tuple[float, float, float, float], Tuple[float,
     "control_enum": ((0.86, 0.24, 0.42, 1.0), (0.24, 0.11, 0.16, 0.96)),
 }
 
-BG_COLOR = (0.08, 0.09, 0.12, 1.0)
-GRID_COLOR = (0.16, 0.18, 0.23, 1.0)
+BG_COLOR = (0.09, 0.09, 0.09, 1.0)
+GRID_COLOR = (0.18, 0.18, 0.18, 1.0)
 CONTAINER_FILL_PB = (0.14, 0.24, 0.38, 0.22)
 CONTAINER_FILL_CAP = (0.14, 0.36, 0.26, 0.22)
 CONTAINER_BORDER_PB = (0.28, 0.52, 0.82, 0.48)
 CONTAINER_BORDER_CAP = (0.28, 0.72, 0.48, 0.48)
-NODE_BORDER_NORMAL = (0.30, 0.35, 0.44, 0.90)
+NODE_BORDER_NORMAL = (0.35, 0.35, 0.35, 0.90)
 NODE_BORDER_SELECTED = (0.35, 0.78, 1.00, 1.00)
 NODE_BORDER_POWERED = (0.22, 0.74, 0.97, 0.88)
 NODE_BORDER_UCM = (0.18, 0.92, 0.62, 0.96)
@@ -60,8 +60,8 @@ NODE_HDR_LIVE = (0.82, 0.12, 0.15, 1.00)
 NODE_BODY_LIVE = (0.28, 0.08, 0.10, 0.96)
 LIVE_PILL_BG = (0.92, 0.12, 0.14, 1.00)
 TEXT_WHITE = (0.95, 0.97, 1.00, 1.0)
-TEXT_MUTED = (0.68, 0.74, 0.82, 1.0)
-BADGE_BG = (0.18, 0.22, 0.30, 0.95)
+TEXT_MUTED = (0.73, 0.73, 0.73, 1.0)
+BADGE_BG = (0.22, 0.22, 0.22, 0.95)
 BADGE_FG = (0.78, 0.88, 1.00, 1.0)
 UCM_PILL_BG = (0.09, 0.48, 0.34, 0.96)
 UCM_PILL_FG = (0.76, 1.00, 0.88, 1.0)
@@ -71,7 +71,7 @@ EDGE_INTRA_COLOR = (0.52, 0.78, 0.96, 0.88)
 EDGE_INTER_COLOR = (0.98, 0.68, 0.28, 0.94)
 EDGE_ACTIVE_COLOR = (0.22, 0.94, 0.64, 0.98)
 EDGE_LIVE_COLOR = (0.98, 0.26, 0.26, 0.98)
-EDGE_MUTED_COLOR = (0.35, 0.40, 0.50, 0.36)
+EDGE_MUTED_COLOR = (0.40, 0.40, 0.40, 0.36)
 
 
 _RGBA_CACHE: Dict[Tuple[float, float, float, float], Gdk.RGBA] = {}
@@ -325,7 +325,7 @@ class UcmCanvasRenderer:
             tw, th = self._measure_text(cr, lbl, size_pt=6.5, bold=True)
             pw, ph = tw + 10.0, th + 5.0
             _cairo_rounded_rect(cr, mx - pw * 0.5, my - ph * 0.5, pw, ph, 4.0)
-            cr.set_source_rgba(0.10, 0.13, 0.19, 0.94)
+            cr.set_source_rgba(0.13, 0.13, 0.13, 0.94)
             cr.fill_preserve()
             cr.set_source_rgba(*col)
             cr.set_line_width(1.0)
@@ -373,7 +373,7 @@ class UcmCanvasRenderer:
                 gy + 2.0,
                 size_pt=6.0,
                 bold=True,
-                color=(0.90, 0.95, 1.0, 0.92 * alpha_mul),
+                color=(0.94, 0.94, 0.94, 0.92 * alpha_mul),
             )
 
             x1 = gx + gw * 0.5
@@ -531,7 +531,7 @@ class UcmCanvasRenderer:
         cr.arc(cx, cy, 4.8, 0.0, 2.0 * math.pi)
         cr.set_source_rgba(*_with_alpha(color, alpha))
         cr.fill_preserve()
-        cr.set_source_rgba(0.06, 0.08, 0.12, alpha)
+        cr.set_source_rgba(0.08, 0.08, 0.08, alpha)
         cr.set_line_width(1.2)
         cr.stroke()
 
@@ -568,7 +568,7 @@ class UcmCanvasRenderer:
             track_x, track_w = node.x + 11.0, 8.0
             track_y, track_h = node.y + 21.0, max(32.0, node.height - 37.0)
             _cairo_rounded_rect(cr, track_x, track_y, track_w, track_h, 4.0)
-            cr.set_source_rgba(0.07, 0.08, 0.12, 0.96 * alpha)
+            cr.set_source_rgba(0.08, 0.08, 0.08, 0.96 * alpha)
             cr.fill_preserve()
             cr.set_source_rgba(0.42, 0.36, 0.62, 0.92 * alpha)
             cr.set_line_width(1.0)
@@ -592,7 +592,7 @@ class UcmCanvasRenderer:
             knob_y = track_y + track_h * (1.0 - frac)
             cr.new_path()
             cr.arc(knob_x, knob_y, 5.2, 0, 2 * math.pi)
-            cr.set_source_rgba(0.95, 0.97, 1.0, alpha)
+            cr.set_source_rgba(0.97, 0.97, 0.97, alpha)
             cr.fill()
             cr.new_path()
             cr.arc(knob_x, knob_y, 3.4, 0, 2 * math.pi)
@@ -600,14 +600,14 @@ class UcmCanvasRenderer:
             cr.fill()
 
             self._draw_text(cr, f"{cur_v}", node.x + 25.0, track_y + track_h * 0.25, size_pt=7.0, bold=True, color=(1, 1, 1, alpha))
-            self._draw_text(cr, f"/{k.max_val}", node.x + 25.0, track_y + track_h * 0.52, size_pt=6.0, color=(0.7, 0.76, 0.84, alpha))
+            self._draw_text(cr, f"/{k.max_val}", node.x + 25.0, track_y + track_h * 0.52, size_pt=6.0, color=(0.75, 0.75, 0.75, alpha))
             foot = "UCM" if node.ucm_badges else "VOL"
             self._draw_text(cr, foot, node.x + 17.0, node.y + node.height - 13.0, size_pt=6.0, bold=True, color=(0.86, 0.72, 1.0, alpha))
         else:
             disp_t = short_nm[:12] + "…" if len(short_nm) > 13 else short_nm
             self._draw_text(cr, disp_t, node.x + 5.0, node.y + 2.0, size_pt=6.0, bold=True, color=(1, 1, 1, alpha))
             tag = {"control_switch": "SW", "control_enum": "ENUM", "control_bytes": "BYTES"}.get(node.category, "CTL")
-            self._draw_text(cr, tag, node.x + node.width - 24.0, node.y + 2.5, size_pt=5.5, bold=True, color=(0.92, 0.96, 1.0, alpha))
+            self._draw_text(cr, tag, node.x + node.width - 24.0, node.y + 2.5, size_pt=5.5, bold=True, color=(0.96, 0.96, 0.96, alpha))
             ctrl_y, ctrl_h = node.y + 18.0, 20.0
             if node.category == "control_switch" and k is not None:
                 is_on = any(bool(v) for v in k.values)
@@ -620,13 +620,13 @@ class UcmCanvasRenderer:
                 cx = (node.x + node.width - 16.0) if is_on else (node.x + 16.0)
                 cr.new_path()
                 cr.arc(cx, ctrl_y + ctrl_h * 0.5, 5.2, 0, 2 * math.pi)
-                cr.set_source_rgba(*(0.65, 1.0, 0.80, alpha) if is_on else (0.75, 0.78, 0.84, alpha))
+                cr.set_source_rgba(*(0.65, 1.0, 0.80, alpha) if is_on else (0.78, 0.78, 0.78, alpha))
                 cr.fill()
                 sw_txt = "ON (Active)" if is_on else "OFF (Muted)"
-                self._draw_text(cr, sw_txt, node.x + (14.0 if is_on else 26.0), ctrl_y + 4.0, size_pt=6.0, bold=True, color=(1, 1, 1, alpha) if is_on else (0.7, 0.76, 0.84, alpha))
+                self._draw_text(cr, sw_txt, node.x + (14.0 if is_on else 26.0), ctrl_y + 4.0, size_pt=6.0, bold=True, color=(1, 1, 1, alpha) if is_on else (0.75, 0.75, 0.75, alpha))
             elif node.category == "control_enum" and k is not None:
                 _cairo_rounded_rect(cr, node.x + 6.0, ctrl_y, node.width - 12.0, ctrl_h, 4.5)
-                cr.set_source_rgba(0.08, 0.11, 0.15, 0.96 * alpha)
+                cr.set_source_rgba(0.11, 0.11, 0.11, 0.96 * alpha)
                 cr.fill_preserve()
                 cr.set_source_rgba(0.86, 0.28, 0.48, 0.95 * alpha)
                 cr.set_line_width(1.0)
@@ -637,7 +637,7 @@ class UcmCanvasRenderer:
                 self._draw_text(cr, "▾", node.x + node.width - 16.0, ctrl_y + 3.0, size_pt=7.0, bold=True, color=(1, 1, 1, alpha))
             else:
                 _cairo_rounded_rect(cr, node.x + 6.0, ctrl_y, node.width - 12.0, ctrl_h, 4.5)
-                cr.set_source_rgba(0.08, 0.12, 0.16, 0.96 * alpha)
+                cr.set_source_rgba(0.11, 0.11, 0.11, 0.96 * alpha)
                 cr.fill_preserve()
                 cr.set_source_rgba(0.18, 0.68, 0.88, 0.95 * alpha)
                 cr.set_line_width(1.0)
@@ -1591,7 +1591,7 @@ class UcmGraphCanvas(Gtk.Widget):
         brr = Gsk.RoundedRect()
         brr.init_from_rect(brect, 4.0)
         snapshot.push_rounded_clip(brr)
-        snapshot.append_color(_gdk_rgba((0.10, 0.13, 0.19, 0.94)), brect)
+        snapshot.append_color(_gdk_rgba((0.13, 0.13, 0.13, 0.94)), brect)
         snapshot.pop()
         snapshot.append_border(brr, [1.0, 1.0, 1.0, 1.0], [gcol, gcol, gcol, gcol])
         snapshot.save()
@@ -1659,7 +1659,7 @@ class UcmGraphCanvas(Gtk.Widget):
             pt = Graphene.Point.alloc()
             pt.init(gx + 5.0, gy + 2.0)
             snapshot.translate(pt)
-            snapshot.append_layout(lyt, _gdk_rgba((0.90, 0.95, 1.0, round(0.92 * alpha_mul, 3))))
+            snapshot.append_layout(lyt, _gdk_rgba((0.94, 0.94, 0.94, round(0.92 * alpha_mul, 3))))
             snapshot.restore()
 
     def _snapshot_node(
@@ -1809,7 +1809,7 @@ class UcmGraphCanvas(Gtk.Widget):
 
         in_c = _gdk_rgba(_with_alpha(PORT_IN_COLOR, alpha))
         out_c = _gdk_rgba(_with_alpha(PORT_OUT_COLOR, alpha))
-        ring_c = _gdk_rgba((0.06, 0.08, 0.12, alpha))
+        ring_c = _gdk_rgba((0.08, 0.08, 0.08, alpha))
         for port in node.in_ports:
             px, py = node.x + port.rel_x, node.y + port.rel_y
             self._snapshot_circle(snapshot, px, py, 5.4, ring_c)
@@ -1867,7 +1867,7 @@ class UcmGraphCanvas(Gtk.Widget):
             trr = Gsk.RoundedRect()
             trr.init_from_rect(trect, 4.0)
             snapshot.push_rounded_clip(trr)
-            snapshot.append_color(_gdk_rgba((0.07, 0.08, 0.12, round(0.96 * alpha, 3))), trect)
+            snapshot.append_color(_gdk_rgba((0.08, 0.08, 0.08, round(0.96 * alpha, 3))), trect)
             if frac > 0.0:
                 fill_h = track_h * frac
                 frect = Graphene.Rect.alloc()
@@ -1879,13 +1879,13 @@ class UcmGraphCanvas(Gtk.Widget):
 
             knob_x = track_x + track_w * 0.5
             knob_y = track_y + track_h * (1.0 - frac)
-            self._snapshot_circle(snapshot, knob_x, knob_y, 5.2, _gdk_rgba((0.95, 0.97, 1.0, alpha)))
+            self._snapshot_circle(snapshot, knob_x, knob_y, 5.2, _gdk_rgba((0.97, 0.97, 0.97, alpha)))
             self._snapshot_circle(snapshot, knob_x, knob_y, 3.4, _gdk_rgba(hdr_col))
 
             if self.renderer.zoom >= 0.25:
                 for txt, tx, ty, sz, bld, col in (
                     (f"{cur_v}", node.x + 25.0, track_y + track_h * 0.25, 7.0, True, white_a),
-                    (f"/{k.max_val}", node.x + 25.0, track_y + track_h * 0.52, 6.0, False, _gdk_rgba((0.7, 0.76, 0.84, alpha))),
+                    (f"/{k.max_val}", node.x + 25.0, track_y + track_h * 0.52, 6.0, False, _gdk_rgba((0.75, 0.75, 0.75, alpha))),
                     ("UCM" if node.ucm_badges else "VOL", node.x + 17.0, node.y + node.height - 13.0, 6.0, True, _gdk_rgba((0.86, 0.72, 1.0, alpha))),
                 ):
                     lyt = self._get_pango_layout(txt, sz, bld)
@@ -1909,7 +1909,7 @@ class UcmGraphCanvas(Gtk.Widget):
                 snapshot.save()
                 pt.init(node.x + node.width - 24.0, node.y + 2.5)
                 snapshot.translate(pt)
-                snapshot.append_layout(tgl, _gdk_rgba((0.92, 0.96, 1.0, alpha)))
+                snapshot.append_layout(tgl, _gdk_rgba((0.96, 0.96, 0.96, alpha)))
                 snapshot.restore()
 
             ctrl_y, ctrl_h = node.y + 18.0, 20.0
@@ -1929,19 +1929,19 @@ class UcmGraphCanvas(Gtk.Widget):
                 snapshot.append_border(crr, [1.1, 1.1, 1.1, 1.1], [gbc, gbc, gbc, gbc])
 
                 cx = (node.x + node.width - 16.0) if is_on else (node.x + 16.0)
-                kc = (0.65, 1.0, 0.80, alpha) if is_on else (0.75, 0.78, 0.84, alpha)
+                kc = (0.65, 1.0, 0.80, alpha) if is_on else (0.78, 0.78, 0.78, alpha)
                 self._snapshot_circle(snapshot, cx, ctrl_y + ctrl_h * 0.5, 5.2, _gdk_rgba(kc))
                 if self.renderer.zoom >= 0.25:
                     sw_lyt = self._get_pango_layout("ON (Active)" if is_on else "OFF (Muted)", 6.0, True)
                     snapshot.save()
                     pt.init(node.x + (14.0 if is_on else 26.0), ctrl_y + 4.0)
                     snapshot.translate(pt)
-                    snapshot.append_layout(sw_lyt, white_a if is_on else _gdk_rgba((0.7, 0.76, 0.84, alpha)))
+                    snapshot.append_layout(sw_lyt, white_a if is_on else _gdk_rgba((0.75, 0.75, 0.75, alpha)))
                     snapshot.restore()
             elif node.category == "control_enum" and k is not None:
                 crr.init_from_rect(crect, 4.5)
                 snapshot.push_rounded_clip(crr)
-                snapshot.append_color(_gdk_rgba((0.08, 0.11, 0.15, round(0.96 * alpha, 3))), crect)
+                snapshot.append_color(_gdk_rgba((0.11, 0.11, 0.11, round(0.96 * alpha, 3))), crect)
                 snapshot.pop()
                 gbc = _gdk_rgba((0.86, 0.28, 0.48, round(0.95 * alpha, 3)))
                 snapshot.append_border(crr, [1.0, 1.0, 1.0, 1.0], [gbc, gbc, gbc, gbc])
@@ -1963,7 +1963,7 @@ class UcmGraphCanvas(Gtk.Widget):
             else:
                 crr.init_from_rect(crect, 4.5)
                 snapshot.push_rounded_clip(crr)
-                snapshot.append_color(_gdk_rgba((0.08, 0.12, 0.16, round(0.96 * alpha, 3))), crect)
+                snapshot.append_color(_gdk_rgba((0.11, 0.11, 0.11, round(0.96 * alpha, 3))), crect)
                 snapshot.pop()
                 gbc = _gdk_rgba((0.18, 0.68, 0.88, round(0.95 * alpha, 3)))
                 snapshot.append_border(crr, [1.0, 1.0, 1.0, 1.0], [gbc, gbc, gbc, gbc])
@@ -2016,7 +2016,7 @@ class UcmGraphCanvas(Gtk.Widget):
         rr = Gsk.RoundedRect()
         rr.init_from_rect(rect, 6.0)
         snapshot.push_rounded_clip(rr)
-        hud_bg = (0.22, 0.08, 0.10, 0.92) if has_live else (0.08, 0.11, 0.16, 0.88)
+        hud_bg = (0.22, 0.08, 0.10, 0.92) if has_live else (0.11, 0.11, 0.11, 0.88)
         snapshot.append_color(_gdk_rgba(hud_bg), rect)
         snapshot.pop()
         bcol = _gdk_rgba((0.96, 0.24, 0.24, 0.95) if has_live else (0.26, 0.34, 0.48, 0.90))

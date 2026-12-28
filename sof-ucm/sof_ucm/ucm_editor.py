@@ -153,8 +153,8 @@ class UcmTextEditor(Gtk.Box):
             "var": {"foreground": "#fbbf24"},
             "str": {"foreground": "#fca5a5"},
             "num": {"foreground": "#38bdf8"},
-            "brace": {"foreground": "#e2e8f0", "weight": Pango.Weight.BOLD},
-            "comment": {"foreground": "#64748b", "style": Pango.Style.ITALIC},
+            "brace": {"foreground": "#e7e7e7", "weight": Pango.Weight.BOLD},
+            "comment": {"foreground": "#727272", "style": Pango.Style.ITALIC},
         }
         for nm, props in specs.items():
             tag = Gtk.TextTag.new(nm)

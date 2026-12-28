@@ -110,7 +110,7 @@ class LeftUcmPanel(Gtk.Box):
         self.ucm_tree.append_column(col_nm)
 
         r_sum = Gtk.CellRendererText()
-        r_sum.set_property("foreground", "#94a3b8")
+        r_sum.set_property("foreground", "#a1a1a1")
         col_sum = Gtk.TreeViewColumn("Target / Summary", r_sum, text=3)
         col_sum.set_resizable(True)
         self.ucm_tree.append_column(col_sum)
@@ -154,7 +154,7 @@ class LeftUcmPanel(Gtk.Box):
         self.inv_tree.append_column(c0)
 
         r_det = Gtk.CellRendererText()
-        r_det.set_property("foreground", "#94a3b8")
+        r_det.set_property("foreground", "#a1a1a1")
         c1 = Gtk.TreeViewColumn("Info", r_det, text=1)
         c1.set_resizable(True)
         self.inv_tree.append_column(c1)

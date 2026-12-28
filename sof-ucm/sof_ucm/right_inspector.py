@@ -129,10 +129,10 @@ class VuMeterWidget(Gtk.DrawingArea):
         h = float(max(36, height))
 
         # Background frame
-        cr.set_source_rgb(0.075, 0.095, 0.13)
+        cr.set_source_rgb(0.094, 0.094, 0.094)
         cr.rectangle(0.0, 0.0, w, h)
         cr.fill()
-        cr.set_source_rgb(0.20, 0.26, 0.34)
+        cr.set_source_rgb(0.25, 0.25, 0.25)
         cr.set_line_width(1.0)
         cr.rectangle(0.5, 0.5, w - 1.0, h - 1.0)
         cr.stroke()
@@ -147,14 +147,14 @@ class VuMeterWidget(Gtk.DrawingArea):
         cr.set_font_size(8.5)
         for tick_db in (-60, -48, -36, -24, -12, -6, -3, 0):
             tx = left_pad + self._db_to_frac(float(tick_db)) * bar_w
-            cr.set_source_rgba(0.60, 0.68, 0.78, 0.35)
+            cr.set_source_rgba(0.67, 0.67, 0.67, 0.35)
             cr.move_to(tx, header_h - 3.0)
             cr.line_to(tx, h - 4.0)
             cr.stroke()
             lbl = f"{tick_db}"
             ext = cr.text_extents(lbl)
             lx = min(left_pad + bar_w - ext.width * 0.5, max(left_pad, tx - ext.width * 0.5))
-            cr.set_source_rgb(0.62, 0.70, 0.80)
+            cr.set_source_rgb(0.69, 0.69, 0.69)
             cr.move_to(lx, 10.5)
             cr.show_text(lbl)
 
@@ -174,7 +174,7 @@ class VuMeterWidget(Gtk.DrawingArea):
                 ch_lbl = f"C{ch}"
 
             cr.set_font_size(9.5)
-            cr.set_source_rgb(0.78, 0.84, 0.92)
+            cr.set_source_rgb(0.83, 0.83, 0.83)
             cr.move_to(6.0, ry + rh - 2.5)
             cr.show_text(ch_lbl)
 
@@ -224,7 +224,7 @@ class VuMeterWidget(Gtk.DrawingArea):
             else:
                 show_db = max(self._rms[ch], self._peak[ch])
                 txt = "-inf" if show_db <= VU_FLOOR_DB + 0.2 else f"{show_db:+.1f}"
-                cr.set_source_rgb(0.75, 0.82, 0.90)
+                cr.set_source_rgb(0.81, 0.81, 0.81)
                 cr.move_to(w - right_pad + 6.0, ry + rh - 2.5)
                 cr.show_text(txt)
 
