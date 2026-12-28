@@ -20,6 +20,7 @@ from sof_ucm.discovery import (
     SshTransport,
     discover_cards,
     discover_machine_audio,
+    kcontrol_elem_id,
     parse_amixer_contents,
     parse_live_audio_probe,
 )
@@ -117,6 +118,21 @@ def select_local_graph_test_card(transport, cards: list):
         if "PCM" in cats and "Endpoint" in cats:
             return card, snap, vm
     return None
+
+
+class TestKcontrolElemId(unittest.TestCase):
+    """Kcontrols are addressed by name, amixer and sof-ctl numids may differ."""
+
+    def test_name_id(self):
+        from sof_ucm.model import KcontrolInfo
+        k = KcontrolInfo(numid=49, name="Post Mixer Speaker Playback IIR Eq bytes", ctl_type="BYTES")
+        self.assertEqual(kcontrol_elem_id(k), "iface=MIXER,name='Post Mixer Speaker Playback IIR Eq bytes'")
+
+    def test_index_device_and_quote(self):
+        from sof_ucm.model import KcontrolInfo
+        k = KcontrolInfo(numid=3, name="Bob's Switch", iface="PCM", index=1, device=2, subdevice=3)
+        self.assertEqual(kcontrol_elem_id(k),
+                         "iface=PCM,name=\"Bob's Switch\",index=1,device=2,subdevice=3")
 
 
 class TestTplgDetectWithoutLog(unittest.TestCase):

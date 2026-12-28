@@ -1154,6 +1154,28 @@ def _resolve_kcontrol_anchors(snap: MachineAudioSnapshot) -> None:
 # Live Kcontrol Set & UCM/Audio Verification Helpers
 # ---------------------------------------------------------------------------
 
+def kcontrol_elem_id(kctl: KcontrolInfo) -> str:
+    """Return an ALSA ascii element id that selects a kcontrol by name.
+
+    The numids from ``amixer -c N`` are not usable for addressing: amixer
+    opens ``sysdefault:N``, which may be a UCM ``ctl-remap`` plugin that
+    adds virtual controls and renumbers the rest, while ``sof-ctl -D hw:N``
+    sees the kernel numids. The remap plugin also fails on numid-only ids.
+    The name, interface, index and device are the same in both views.
+    The alsa-lib parser has no escapes, so the name is quoted with a quote
+    character that does not appear in it.
+    """
+    quote = "'" if "'" not in kctl.name else '"'
+    parts = [f"iface={kctl.iface or 'MIXER'}", f"name={quote}{kctl.name}{quote}"]
+    if kctl.index:
+        parts.append(f"index={int(kctl.index)}")
+    if kctl.device:
+        parts.append(f"device={int(kctl.device)}")
+    if kctl.subdevice:
+        parts.append(f"subdevice={int(kctl.subdevice)}")
+    return ",".join(parts)
+
+
 def set_kcontrol_value(
     transport: Transport,
     card_id: int,
@@ -1161,7 +1183,7 @@ def set_kcontrol_value(
     new_val_str: str,
 ) -> Tuple[bool, str]:
     """Apply a live kcontrol change using amixer -c <card> cset."""
-    cmd = f"amixer -c {card_id} cset numid={kctl.numid} {shlex.quote(new_val_str)}"
+    cmd = f"amixer -c {int(card_id)} cset {shlex.quote(kcontrol_elem_id(kctl))} {shlex.quote(new_val_str)}"
     rc, out, err = transport.run(cmd, timeout=6.0)
     if rc == 0:
         parsed = parse_amixer_contents(out)
@@ -1181,7 +1203,7 @@ def read_kcontrol_blob(
     Returns ``(True, csv_text)`` with the sof-ctl output (``[tag, size]`` +
     SOF ABI header + payload as decimal CSV) or ``(False, error_message)``.
     """
-    cmd = f"sof-ctl -D hw:{int(card_id)} -n {int(kctl.numid)}"
+    cmd = f"sof-ctl -D hw:{int(card_id)} -c {shlex.quote(kcontrol_elem_id(kctl))}"
     rc, out, err = transport.run(cmd, timeout=6.0)
     csv = [ln for ln in out.splitlines() if re.fullmatch(r"\s*-?\d[\d,\s\-]*", ln)]
     if rc == 0 and csv:
@@ -1191,9 +1213,10 @@ def read_kcontrol_blob(
     return False, err.strip() or out.strip() or f"sof-ctl failed (rc={rc})"
 
 
-def read_kcontrol_value(transport: Transport, card_id: int, numid: int) -> Optional[int]:
+def read_kcontrol_value(transport: Transport, card_id: int, kctl: KcontrolInfo) -> Optional[int]:
     """Read the first value of an integer, boolean or enum kcontrol with amixer."""
-    rc, out, _err = transport.run(f"amixer -c {int(card_id)} cget numid={int(numid)}", timeout=4.0)
+    rc, out, _err = transport.run(f"amixer -c {int(card_id)} cget {shlex.quote(kcontrol_elem_id(kctl))}",
+                                  timeout=4.0)
     if rc != 0:
         return None
     parsed = parse_amixer_contents(out)
