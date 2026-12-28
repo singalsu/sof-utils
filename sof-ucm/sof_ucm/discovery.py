@@ -22,7 +22,7 @@ from .model import (
     PcmDeviceInfo,
     SoundCardInfo,
 )
-from .tplg_loader import TplgTopology, parse_tplg_bytes
+from .tplg_loader import TplgTopology, merge_topologies, parse_tplg_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -684,6 +684,62 @@ def _detect_tplg_path(
     return cands[0], "guess (no kernel log access)"
 
 
+_LOADING_TPLG_RE = re.compile(r"loading topology(?:\s+(\d+))?:\s*(\S+)", re.IGNORECASE)
+
+
+def _kernel_log_tplgs(dmesg_out: str) -> List[str]:
+    """Topology files of the last load in the kernel log, in load order.
+
+    A monolithic topology is logged as ``loading topology: <file>`` and
+    SOF function topology fragments as ``loading topology <N>: <file>``
+    from N = 0 up. A later load, e.g. after a driver reload, replaces the
+    earlier one.
+    """
+    groups: List[List[str]] = []
+    for line in dmesg_out.splitlines():
+        m = _LOADING_TPLG_RE.search(line)
+        if not m:
+            continue
+        idx, path = m.group(1), m.group(2)
+        if idx is None or int(idx) == 0 or not groups:
+            groups.append([path])
+        else:
+            groups[-1].append(path)
+    return groups[-1] if groups else []
+
+
+def _detect_tplg_paths(
+    transport: Transport,
+    card: SoundCardInfo,
+    dmesg_out: str,
+    live_ctl_names: Optional[Set[str]] = None,
+) -> Tuple[List[str], str, List[str]]:
+    """Find the topology files the kernel loaded for the card.
+
+    Returns ``(paths, how, missing)``: the readable files, how they were
+    found and the logged files that are not readable. With function
+    topologies all the fragments are returned. Without a kernel log the
+    best matching single topology is guessed like ``_detect_tplg_path()``.
+    """
+    logged = _kernel_log_tplgs(dmesg_out)
+    if logged:
+        paths: List[str] = []
+        missing: List[str] = []
+        for cand in logged:
+            for p in (cand, f"/lib/firmware/{cand}", f"/vendor/firmware/{cand}"):
+                rc, _, _ = transport.run(f"test -r {shlex.quote(p)}", timeout=4.0)
+                if rc == 0:
+                    paths.append(p)
+                    break
+            else:
+                missing.append(cand)
+        if paths:
+            how = "kernel log" if len(logged) == 1 else "kernel log, function topologies"
+            return paths, how, missing
+    path, how = _detect_tplg_path(transport, card, "", live_ctl_names)
+    return ([path] if path else []), how, []
+
+
 def _parse_pcm_blocks(pcm_section: str, card_id: int) -> List[PcmDeviceInfo]:
     pcms: List[PcmDeviceInfo] = []
     # Blocks separated by @@PCM:<dir_entry>@@
@@ -902,7 +958,8 @@ for cf in /proc/asound/card{card_id}/codec#[0-9]*; do
 done
 echo '===DMESG==='
 # dmesg is root-only with kernel.dmesg_restrict=1, the journal usually not
-({dmesg_cmd}; journalctl -k -b --no-pager -o cat 2>/dev/null) | grep -i 'loading topology:' | tail -n 5
+# A monolithic topology or the function topology fragments of the last load
+({dmesg_cmd}; journalctl -k -b --no-pager -o cat 2>/dev/null) | grep -iE 'loading topology( [0-9]+)?:' | tail -n 40
 echo '===ASOC_LIST==='
 for root in /sys/kernel/debug/asoc /d/asoc; do
   if {sudo_pfx}test -r "$root" 2>/dev/null; then
@@ -930,31 +987,41 @@ done
 
     # Topology resolution & parsing
     if tplg_override:
-        tplg_path = tplg_override
+        tplg_paths = [tplg_override]
     else:
-        tplg_path, how = _detect_tplg_path(
+        tplg_paths, how, missing = _detect_tplg_paths(
             transport, card, sections.get("DMESG", ""), set(snap.kcontrols_by_name))
-        if tplg_path and how != "kernel log":
-            snap.warnings.append(f"Topology {tplg_path} selected by {how}")
-    if tplg_path:
-        card.tplg_path = tplg_path
-        tplg_bytes: Optional[bytes] = None
+        if tplg_paths and not how.startswith("kernel log"):
+            snap.warnings.append(f"Topology {tplg_paths[0]} selected by {how}")
+        for m in missing:
+            snap.warnings.append(f"Topology file not readable: {m}")
+    if tplg_paths:
+        card.tplg_path = " + ".join(tplg_paths)
+        blobs: Dict[str, Optional[bytes]] = {}
         if tplg_override and os.path.isfile(tplg_override):
             try:
                 with open(tplg_override, "rb") as f:
-                    tplg_bytes = f.read()
+                    blobs[tplg_override] = f.read()
             except Exception:
-                tplg_bytes = None
-        if tplg_bytes is None:
-            tplg_bytes = transport.read_bytes(tplg_path)
-        if tplg_bytes:
+                pass
+        rest = [p for p in tplg_paths if not blobs.get(p)]
+        if len(rest) == 1:
+            blobs[rest[0]] = transport.read_bytes(rest[0])
+        elif rest:
+            blobs.update(transport.read_many(rest))
+        parsed: List[TplgTopology] = []
+        for p in tplg_paths:
+            data = blobs.get(p)
+            if not data:
+                snap.warnings.append(f"Topology file not readable: {p}")
+                continue
             try:
-                snap.tplg = parse_tplg_bytes(tplg_bytes, source_path=tplg_path)
-                snap.tplg_available = True
+                parsed.append(parse_tplg_bytes(data, source_path=p))
             except Exception as exc:
-                snap.warnings.append(f"Failed parsing topology {tplg_path}: {exc}")
-        else:
-            snap.warnings.append(f"Topology file not readable: {tplg_path}")
+                snap.warnings.append(f"Failed parsing topology {p}: {exc}")
+        if parsed:
+            snap.tplg = parsed[0] if len(parsed) == 1 else merge_topologies(parsed)
+            snap.tplg_available = True
 
     # Resolve ASoC debugfs card directory and dump DAPM + DPCM state
     asoc_lines = [ln.strip() for ln in sections.get("ASOC_LIST", "").splitlines() if ln.strip()]

@@ -135,6 +135,77 @@ class TestKcontrolElemId(unittest.TestCase):
                          "iface=PCM,name=\"Bob's Switch\",index=1,device=2,subdevice=3")
 
 
+class TestFunctionTopologies(unittest.TestCase):
+    """SOF function topology fragments from the kernel log."""
+
+    LOG = "\n".join([
+        "sof-audio-pci-intel-ptl 0000:00:1f.3: loading topology: intel/sof-ipc4-tplg/old.tplg",
+        "sof-audio-pci-intel-ptl 0000:00:1f.3: Using function topologies instead intel/x/sof-ptl-dummy.tplg",
+        "sof-audio-pci-intel-ptl 0000:00:1f.3: loading topology 0: intel/x/sof-sdca-jack-id0.tplg",
+        "sof-audio-pci-intel-ptl 0000:00:1f.3: loading topology 1: intel/x/sof-sdca-2amp-id2.tplg",
+        "sof-audio-pci-intel-ptl 0000:00:1f.3: loading topology 2: intel/x/sof-hdmi-pcm5-id5.tplg",
+    ])
+
+    def test_last_load_from_kernel_log(self):
+        from sof_ucm import discovery
+        self.assertEqual(discovery._kernel_log_tplgs(self.LOG),
+                         ["intel/x/sof-sdca-jack-id0.tplg", "intel/x/sof-sdca-2amp-id2.tplg",
+                          "intel/x/sof-hdmi-pcm5-id5.tplg"])
+        # A driver reload starts a new set of fragments
+        reload = self.LOG + "\nfoo: loading topology 0: intel/y/a.tplg\nfoo: loading topology 1: intel/y/b.tplg"
+        self.assertEqual(discovery._kernel_log_tplgs(reload), ["intel/y/a.tplg", "intel/y/b.tplg"])
+        # A monolithic topology
+        self.assertEqual(discovery._kernel_log_tplgs(self.LOG.split("\n")[0]),
+                         ["intel/sof-ipc4-tplg/old.tplg"])
+        self.assertEqual(discovery._kernel_log_tplgs("nothing here"), [])
+
+    def test_fragments_resolved_and_missing(self):
+        from sof_ucm import discovery
+
+        readable = {"/lib/firmware/intel/x/sof-sdca-jack-id0.tplg",
+                    "/lib/firmware/intel/x/sof-hdmi-pcm5-id5.tplg"}
+
+        class FakeTransport(discovery.LocalTransport):
+            def run(self, command, timeout=10.0):
+                path = command.split(" ", 2)[2].strip("'")
+                return (0 if path in readable else 1), "", ""
+
+        card = SoundCardInfo(card_id=0, id="sofsdw", driver="sof-soundwire",
+                             name="sof-soundwire", longname="", components="")
+        paths, how, missing = discovery._detect_tplg_paths(FakeTransport(), card, self.LOG)
+        self.assertEqual(paths, ["/lib/firmware/intel/x/sof-sdca-jack-id0.tplg",
+                                 "/lib/firmware/intel/x/sof-hdmi-pcm5-id5.tplg"])
+        self.assertEqual(how, "kernel log, function topologies")
+        self.assertEqual(missing, ["intel/x/sof-sdca-2amp-id2.tplg"])
+
+    def test_merge_topologies(self):
+        from sof_ucm.tplg_loader import (
+            TplgKcontrolDesc,
+            TplgPipelineDesc,
+            TplgRouteDesc,
+            TplgTopology,
+            TplgWidgetDesc,
+            merge_topologies,
+        )
+
+        def frag(path, pid, wname, ctl):
+            k = TplgKcontrolDesc(name=ctl, ctl_type=0, ops_info=0, widget_name=wname, pipeline_id=pid)
+            w = TplgWidgetDesc(comp_id=1, pipeline_id=pid, dapm_type=0, name=wname, kcontrols=[k])
+            return TplgTopology(source_path=path, pipelines={pid: TplgPipelineDesc(pid, f"p{pid}")},
+                                widgets=[w], widgets_by_name={wname: w},
+                                routes=[TplgRouteDesc(wname, f"copier.{pid}")],
+                                kcontrols=[k], widget_kcontrol_map={wname: [k]})
+
+        m = merge_topologies([frag("a.tplg", 21, "multiband_drc.21.1", "MBDRC bytes"),
+                              frag("b.tplg", 40, "drc.40.1", "DRC bytes")])
+        self.assertEqual(m.source_path, "a.tplg + b.tplg")
+        self.assertEqual(sorted(m.pipelines), [21, 40])
+        self.assertEqual([w.name for w in m.widgets], ["multiband_drc.21.1", "drc.40.1"])
+        self.assertEqual(len(m.routes), 2)
+        self.assertEqual(m.widget_kcontrol_map["drc.40.1"][0].name, "DRC bytes")
+        self.assertEqual([k.name for k in m.kcontrols], ["MBDRC bytes", "DRC bytes"])
+
+
 class TestTplgDetectWithoutLog(unittest.TestCase):
     """Topology choice by kcontrol names when the kernel log is not readable."""
 

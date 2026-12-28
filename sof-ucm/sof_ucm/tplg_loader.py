@@ -403,6 +403,26 @@ def parse_tplg_file(tplg_path: str) -> TplgTopology:
     return tplg
 
 
+def merge_topologies(tplgs: List[TplgTopology], source_path: str = "") -> TplgTopology:
+    """Combine SOF function topology fragments into one topology.
+
+    The kernel loads the fragments of a card (jack, amplifier, microphone,
+    HDMI, BT ...) into one card, so their widget, kcontrol and PCM names
+    and pipeline IDs do not overlap and the parsed parts are concatenated.
+    """
+    out = TplgTopology(source_path=source_path or " + ".join(t.source_path for t in tplgs))
+    for t in tplgs:
+        out.pipelines.update(t.pipelines)
+        out.widgets.extend(t.widgets)
+        out.widgets_by_name.update(t.widgets_by_name)
+        out.routes.extend(t.routes)
+        out.pcms.extend(t.pcms)
+        out.links.extend(t.links)
+        out.kcontrols.extend(t.kcontrols)
+        out.widget_kcontrol_map.update(t.widget_kcontrol_map)
+    return out
+
+
 def parse_tplg_bytes(data: bytes, source_path: str = "") -> TplgTopology:
     """Parse an ALSA binary topology (.tplg) buffer into TplgTopology."""
     tplg = TplgTopology(source_path=source_path)
