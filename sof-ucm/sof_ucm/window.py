@@ -596,6 +596,15 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         self._last_profile_snapshot = copy.deepcopy(profile) if profile else None
 
         tplg_txt = snap.card.tplg_path if (snap.card and snap.card.tplg_path) else "(none detected)"
+        tplg_files = tplg_txt.split(" + ")
+        if len(tplg_files) > 1:
+            # Function topology fragments: count and directory, files in the tooltip
+            dirs = {os.path.dirname(f) for f in tplg_files}
+            where = f" in {dirs.pop()}" if len(dirs) == 1 else ""
+            tplg_txt = f"{len(tplg_files)} function topologies{where}"
+            self.tplg_lbl.set_tooltip_text("\n".join(os.path.basename(f) for f in tplg_files))
+        else:
+            self.tplg_lbl.set_tooltip_text(None)
         dapm_txt = f"DAPM: {len(snap.dapm_widgets)} widgets" if snap.dapm_available else "DAPM: synthesized"
         self.tplg_lbl.set_text(
             f"Topology: {tplg_txt}  •  PCMs: {len(snap.pcms)}  •  Kctls: {len(snap.kcontrols)}  •  {dapm_txt}"
