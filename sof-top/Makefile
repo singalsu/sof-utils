@@ -8,7 +8,7 @@ APPDIR   ?= $(DATADIR)/sof-utils/sof-top
 DESKDIR  ?= $(DATADIR)/applications
 DESTDIR  ?=
 
-PY_MODS  := backend.py widgets_cairo.py dsp_clocks.py
+PY_MODS  := backend.py widgets_cairo.py dsp_clocks.py sof_top_theme.py
 
 .PHONY: all check test install uninstall clean
 

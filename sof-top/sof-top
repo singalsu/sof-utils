@@ -54,6 +54,7 @@ from backend import (
     SOF_PM_OP_RELEASE_HOLD,
     SOF_PM_OP_BOOT_DSP,
 )
+from sof_top_theme import apply_dark_theme
 from widgets_cairo import UserDashboardCairoWidget, UserDashboardRenderer
 
 
@@ -94,6 +95,19 @@ button:checked {
     background-color: #1f6feb;
     color: #ffffff;
     border-color: #58a6ff;
+}
+/* The rule above removes the background-image glyphs some themes (Breeze)
+   draw the window buttons with, show the symbolic icons instead */
+windowcontrols button {
+    background-color: transparent;
+    border-color: transparent;
+    padding: 4px;
+}
+windowcontrols button:hover {
+    background-color: #30363d;
+}
+windowcontrols button image {
+    color: #e6edf3;
 }
 entry {
     background-color: #0d1117;
@@ -552,10 +566,12 @@ class SofTopUserWindow(Gtk.ApplicationWindow):
             )
 
     def _apply_css(self):
+        display = Gdk.Display.get_default()
+        apply_dark_theme(display)
         provider = Gtk.CssProvider()
         provider.load_from_data(DARK_CSS)
         Gtk.StyleContext.add_provider_for_display(
-            Gdk.Display.get_default(),
+            display,
             provider,
             Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
         )
