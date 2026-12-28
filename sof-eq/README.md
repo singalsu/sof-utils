@@ -194,6 +194,20 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   design, the crossover bands and the static curves of the recommended
   design.
 
+- **EQ before the DRC**: the SOF EQ IIR and FIR run before the DRC and
+  mostly attenuate, the EQ level is set so that the programme signal does
+  not clip. If the EQ blobs of the device are known, `drc` uses them: the
+  blobs that `sof-eq design` wrote for the same vendor, product and
+  endpoint in the `--out` tree are found automatically, or they are given
+  with `--eq-iir` and `--eq-fir` (`--no-eq` ignores them). The programme
+  signal level loss of the EQ is added to the boost, so `--boost` is the
+  gain of quiet content over its level without the EQ and the DRC, e.g.
+  +10 dB with a 7 dB EQ loss is a DRC gain of 17 dB. The full scale check
+  uses the highest DRC input of each frequency, a full scale sine through
+  the EQ, so a band needs less compression where the EQ cuts. The output
+  plot shows that DRC input. The proposal after `thd` uses the EQ found in
+  `ucm2_blobs_sof` of the current directory.
+
 - **DRC blobs**: `drc` writes the IPC4 blob of the single band design for
   the SOF DRC and of the recommended design for the multiband DRC (the
   best one with 2 - 4 bands if a single band is recommended), the same

@@ -140,12 +140,19 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                    help=f"output margin under the distortion limits (default: "
                         f"{dd.DEFAULT_MARGIN_DB:g})")
     p.add_argument("--boost", type=float, default=dd.DEFAULT_BOOST_DB, metavar="DB",
-                   help="gain of the signals under the thresholds, the same in all bands "
+                   help="gain of the signals under the thresholds over their level without "
+                        "the EQ, the same in all bands, the EQ level loss is added to it "
                         f"(default: {dd.DEFAULT_BOOST_DB:g})")
     p.add_argument("--knee", type=float, default=dd.DEFAULT_KNEE_DB, metavar="DB",
                    help=f"DRC knee width (default: {dd.DEFAULT_KNEE_DB:g})")
     p.add_argument("--ratio", type=float, default=dd.DEFAULT_RATIO,
                    help=f"DRC compression ratio over the knee (default: {dd.DEFAULT_RATIO:g})")
+    p.add_argument("--eq-iir", metavar="FILE", help="EQ IIR blob in front of the DRC (default: "
+                   "the sof-eq design of the device in --out)")
+    p.add_argument("--eq-fir", metavar="FILE", help="EQ FIR blob in front of the DRC (default: "
+                   "the sof-eq design of the device in --out)")
+    p.add_argument("--no-eq", action="store_true",
+                   help="design without the EQ, the boost is then over the DRC input level")
     p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
                    help="recommend the fewest bands whose mean unused output range is within "
                         f"DB of the best (default: {dd.DEFAULT_BAND_TOL_DB:g})")
@@ -620,8 +627,22 @@ def cmd_thd(args) -> int:
         for stem, spec in thd_specs(res, dev.meas_id):
             _plot(spec, os.path.join(args.dir, f"thd-{dev.meas_id}-{stem}.png"))
     from . import drc_design as dd
+    opt = dd.DesignOptions()
+    if res.vendor and res.product:
+        from . import drc_eq
+        from .ucm_conf import blob_base_name
+        try:
+            paths = drc_eq.eq_blob_paths("ucm2_blobs_sof",
+                                         blob_base_name(res.vendor, res.product,
+                                                        args.endpoint))
+        except ValueError:
+            paths = []
+        if paths:
+            eq = drc_eq.load_eq(paths)
+            print(f"\nEQ: {', '.join(paths)}, programme level loss {eq.loss_db:.1f} dB")
+            _use_eq(opt, eq)
     try:
-        prop = dd.propose(res)
+        prop = dd.propose(res, opt)
     except ValueError as e:
         print(f"No DRC proposal: {e}")
         return 0
@@ -645,6 +666,12 @@ def cmd_drc(args) -> int:
         print("The ratio must be at least 1 and the knee, margin and boost not negative",
               file=sys.stderr)
         return 2
+    vendor = args.vendor or res.vendor
+    product = args.product or res.product
+    if not args.no_eq:
+        eq = _find_eq(args, vendor, product)
+        if eq is not None:
+            _use_eq(opt, eq)
     prop = dd.propose(res, opt, args.bands)
     print(f"Distortion limits of {meas_id}, {thd.metric_name(res.metric)} "
           f"{res.threshold_pct:g} %, margin {args.margin:g} dB:")
@@ -658,8 +685,6 @@ def cmd_drc(args) -> int:
     if prop.recommended is None:
         return 1
     from . import drc_blob
-    vendor = args.vendor or res.vendor
-    product = args.product or res.product
     if not args.no_blobs:
         if not vendor or not product:
             print("\nThe blobs are not written, the DMI vendor and product are not known, "
@@ -688,6 +713,40 @@ def cmd_drc(args) -> int:
         print(f"\nApply to card {card} of {target.name}:")
         drc_blob.apply_blobs(target, card, prop, args.endpoint)
     return 0
+
+
+def _find_eq(args, vendor: str, product: str):
+    """Load the EQ in front of the DRC: --eq-iir and --eq-fir, or the sof-eq
+    design of the device in the output tree. Prints what is used. Returns
+    a drc_eq.EqInfo or None."""
+    from . import drc_eq
+    from .ucm_conf import blob_base_name
+
+    paths = [p for p in (args.eq_iir, args.eq_fir) if p]
+    if not paths and vendor and product:
+        try:
+            base = blob_base_name(vendor, product, args.endpoint)
+        except ValueError:
+            base = ""
+        paths = list(drc_eq.eq_blob_paths(args.out, base)) if base else []
+    if not paths:
+        print("EQ: none found, the boost is over the DRC input level (use --eq-iir and "
+              "--eq-fir to give the EQ)")
+        return None
+    eq = drc_eq.load_eq(paths)
+    print(f"EQ: {', '.join(paths)}")
+    print(f"    programme level loss {eq.loss_db:.1f} dB, added to the boost")
+    return eq
+
+
+def _use_eq(opt, eq) -> None:
+    """Design with the EQ: its loss in the boost and its response limiting
+    the DRC input."""
+    import numpy as np
+    f = np.geomspace(20.0, 20000.0, 400)
+    opt.eq_loss_db = eq.loss_db
+    opt.eq_f = f
+    opt.eq_db = eq.response_db(f, opt.fs)
 
 
 def _thd_id(path: str) -> str:
