@@ -220,6 +220,25 @@ def detect_kind(payload: Sequence[int], name_hint: str = "") -> Optional[str]:
 # Decoders
 # ---------------------------------------------------------------------------
 
+def biquad_from_words(words: Sequence[int], what: str = "biquad") -> Biquad:
+    """Decode a ``struct sof_eq_iir_biquad`` (a2, a1, b2, b1, b0, shift, gain).
+
+    The coefficients are Q2.30 with the output shift and the Q2.14 gain
+    folded into the numerator, as the firmware applies them.
+    """
+    if len(words) < IIR_SECTION_WORDS:
+        raise EqBlobError(f"{what} truncated")
+    a2, a1, b2, b1, b0, shift, gain = (_s32(v) for v in words[:IIR_SECTION_WORDS])
+    try:
+        scale = 2.0 ** (-shift) * (gain / 2.0 ** 14) / 2.0 ** 30
+    except OverflowError:
+        raise EqBlobError(f"{what} has an invalid shift {shift}") from None
+    return Biquad(
+        b=[b0 * scale, b1 * scale, b2 * scale],
+        a=[1.0, -a1 / 2.0 ** 30, -a2 / 2.0 ** 30],
+    )
+
+
 def decode_iir(payload: Sequence[int]) -> EqBlob:
     """Decode a ``struct sof_eq_iir_config`` payload (32-bit words)."""
     p = list(payload)
@@ -243,15 +262,7 @@ def decode_iir(payload: Sequence[int]) -> EqBlob:
             raise EqBlobError(f"IIR response {r} sections truncated")
         biquads: List[Biquad] = []
         for _ in range(nsec):
-            a2, a1, b2, b1, b0, shift, gain = (_s32(v) for v in p[k:k + IIR_SECTION_WORDS])
-            try:
-                scale = 2.0 ** (-shift) * (gain / 2.0 ** 14) / 2.0 ** 30
-            except OverflowError:
-                raise EqBlobError(f"IIR response {r} has an invalid shift {shift}") from None
-            biquads.append(Biquad(
-                b=[b0 * scale, b1 * scale, b2 * scale],
-                a=[1.0, -a1 / 2.0 ** 30, -a2 / 2.0 ** 30],
-            ))
+            biquads.append(biquad_from_words(p[k:k + IIR_SECTION_WORDS], f"IIR response {r}"))
             k += IIR_SECTION_WORDS
         # The firmware iir_delay_size_df1() rejects a series count that
         # does not split the sections evenly into parallel branches
@@ -342,6 +353,11 @@ def _poly_at(c: Sequence[float], zinv: complex) -> complex:
     return acc
 
 
+def biquad_at(bq: Biquad, zinv: complex) -> complex:
+    """Complex response of a biquad at ``zinv`` = exp(-j*2*pi*f/fs)."""
+    return _poly_at(bq.b, zinv) / _poly_at(bq.a, zinv)
+
+
 def response_at(resp: Optional[EqResponse], freqs: Sequence[float], fs: float) -> List[complex]:
     """Complex frequency response of a decoded response (None = bypass)."""
     out: List[complex] = []
@@ -357,7 +373,7 @@ def response_at(resp: Optional[EqResponse], freqs: Sequence[float], fs: float) -
             for g in range(0, len(resp.biquads), nser):
                 h = 1 + 0j
                 for bq in resp.biquads[g:g + nser]:
-                    h *= _poly_at(bq.b, zinv) / _poly_at(bq.a, zinv)
+                    h *= biquad_at(bq, zinv)
                 total += h
             out.append(total)
     return out

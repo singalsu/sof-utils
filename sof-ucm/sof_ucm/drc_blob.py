@@ -164,12 +164,20 @@ def decode_drc(payload: Sequence[int]) -> DrcBlob:
     if p[0] != DRC_PAYLOAD_BYTES or any(p[1:DRC_HDR_WORDS]):
         raise EqBlobError(f"not a DRC blob, size {p[0]} and reserved words "
                           f"{list(p[1:DRC_HDR_WORDS])}")
+    return drc_params_from_words(p[DRC_HDR_WORDS:], size=p[0])
+
+
+def drc_params_from_words(words: Sequence[int], size: int = 0) -> DrcBlob:
+    """Decode the ``struct sof_drc_params`` words, also used per band in
+    the multiband DRC blob."""
+    if len(words) < DRC_PARAM_WORDS:
+        raise EqBlobError(f"DRC parameters truncated, {len(words)} of {DRC_PARAM_WORDS} words")
     vals = {}
     for i, (name, frac) in enumerate(DRC_PARAM_FIELDS):
-        v = _s32(p[DRC_HDR_WORDS + i])
+        v = _s32(words[i])
         vals[name] = v if frac is None else v / float(1 << frac)
     vals["enabled"] = bool(vals["enabled"])
-    return DrcBlob(size=p[0], **vals)
+    return DrcBlob(size=size, **vals)
 
 
 def decode_drc_blob(data: bytes) -> DrcBlob:
