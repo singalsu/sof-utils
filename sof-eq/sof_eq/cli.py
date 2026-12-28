@@ -132,6 +132,25 @@ def _add_thd_args(p: argparse.ArgumentParser) -> None:
                    help="measure a simulated speaker, no devices are used")
 
 
+def _add_drc_args(p: argparse.ArgumentParser) -> None:
+    from . import drc_design as dd
+    p.add_argument("--bands", type=int, choices=range(1, dd.MAX_BANDS + 1), metavar="N",
+                   help="number of bands, 1 is a single band DRC (default: recommend)")
+    p.add_argument("--margin", type=float, default=dd.DEFAULT_MARGIN_DB, metavar="DB",
+                   help=f"output margin under the distortion limits (default: "
+                        f"{dd.DEFAULT_MARGIN_DB:g})")
+    p.add_argument("--boost", type=float, default=dd.DEFAULT_BOOST_DB, metavar="DB",
+                   help="gain of the signals under the thresholds, the same in all bands "
+                        f"(default: {dd.DEFAULT_BOOST_DB:g})")
+    p.add_argument("--knee", type=float, default=dd.DEFAULT_KNEE_DB, metavar="DB",
+                   help=f"DRC knee width (default: {dd.DEFAULT_KNEE_DB:g})")
+    p.add_argument("--ratio", type=float, default=dd.DEFAULT_RATIO,
+                   help=f"DRC compression ratio over the knee (default: {dd.DEFAULT_RATIO:g})")
+    p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
+                   help="recommend the fewest bands whose mean unused output range is within "
+                        f"DB of the best (default: {dd.DEFAULT_BAND_TOL_DB:g})")
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the argument parser."""
     ap = argparse.ArgumentParser(
@@ -170,6 +189,18 @@ def build_parser() -> argparse.ArgumentParser:
                                    "the distortion under the threshold. A frequency is not "
                                    "played any more after it exceeds the threshold.")
     _add_thd_args(p)
+    p = sub.add_parser("drc", help="propose DRC and multiband DRC settings from distortion "
+                       "limits measured with thd",
+                       description="Design a single band DRC and multiband DRCs with 2 - 4 "
+                                   "bands whose output at full scale input stays under the "
+                                   "measured distortion limits, and recommend the number of "
+                                   "bands.")
+    p.add_argument("meas", help="thd-<id>.csv file written by the thd command")
+    _add_drc_args(p)
+    p.add_argument("--plots", metavar="DIR", help="write PNG plots of the designs into DIR")
+    p.add_argument("--id", dest="meas_id", help="name in the plots and files (default: from "
+                   "the measurement file name)")
+
     p = sub.add_parser("selftest", help="check the MLS analysis with a simulated response")
 
     p = sub.add_parser("gui", help="start the GTK4 user interface")
@@ -564,13 +595,57 @@ def cmd_thd(args) -> int:
         print(line)
     for w in res.warnings:
         print(f"Warning: {w}")
-    for fn in thd.save_result(res, args.dir, dev.meas_id):
+    files = thd.save_result(res, args.dir, dev.meas_id)
+    for fn in files:
         print(f"Wrote {fn}")
     if not args.no_plots:
         from .plot import thd_specs
         for stem, spec in thd_specs(res, dev.meas_id):
             _plot(spec, os.path.join(args.dir, f"thd-{dev.meas_id}-{stem}.png"))
+    from . import drc_design as dd
+    try:
+        prop = dd.propose(res)
+    except ValueError as e:
+        print(f"No DRC proposal: {e}")
+        return 0
+    print()
+    for line in dd.report(prop):
+        print(line)
+    print(f"\nAdjust the proposal with: sof-eq drc {files[0]} --plots {args.dir}")
     return 0
+
+
+def cmd_drc(args) -> int:
+    """Propose the DRC settings from a distortion measurement."""
+    from . import drc_design as dd
+    from . import thd
+
+    res = thd.read_csv(args.meas)
+    meas_id = args.meas_id or _thd_id(args.meas)
+    opt = dd.DesignOptions(margin_db=args.margin, knee=args.knee, ratio=args.ratio,
+                           boost_db=args.boost, band_tol_db=args.band_tol)
+    if args.ratio < 1 or args.knee < 0 or args.margin < 0 or args.boost < 0:
+        print("The ratio must be at least 1 and the knee, margin and boost not negative",
+              file=sys.stderr)
+        return 2
+    prop = dd.propose(res, opt, args.bands)
+    print(f"Distortion limits of {meas_id}, {thd.metric_name(res.metric)} "
+          f"{res.threshold_pct:g} %, margin {args.margin:g} dB:")
+    for line in dd.report(prop):
+        print(line)
+    if args.plots:
+        from .plot import drc_specs
+        os.makedirs(args.plots, exist_ok=True)
+        for stem, spec in drc_specs(prop, meas_id):
+            _plot(spec, os.path.join(args.plots, f"drc-{meas_id}-{stem}.png"))
+    return 0 if prop.recommended is not None else 1
+
+
+def _thd_id(path: str) -> str:
+    """The measurement id of a thd-<id>.csv file name."""
+    base = os.path.basename(path)
+    base = base[:-4] if base.endswith(".csv") else base
+    return base[4:] if base.startswith("thd-") else base
 
 
 def cmd_selftest() -> int:
@@ -602,6 +677,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return cmd_design(args, [txt], None if args.no_plots else args.dir)
         if args.cmd == "thd":
             return cmd_thd(args)
+        if args.cmd == "drc":
+            return cmd_drc(args)
         if args.cmd == "selftest":
             return cmd_selftest()
         if args.cmd == "gui":
