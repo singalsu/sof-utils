@@ -120,13 +120,17 @@ def product_conf_text(sys_vendor: str, product_name: str, endpoint: str, base: s
     return "\n".join(out)
 
 
-def _section_markers(endpoint: str) -> tuple:
-    return f"# sof-eq {endpoint} EQ begin", f"# sof-eq {endpoint} EQ end"
+# The blob variables of each product configuration section
+_SECTION_BLOBS = {"EQ": "Iir|Fir", "DRC": "Drc|Mbdrc"}
 
 
-def merge_product_conf(old: str, endpoint: str, text: str) -> str:
-    """Return the product configuration ``old`` with the EQ section of
-    ``endpoint`` replaced by ``text``.
+def _section_markers(endpoint: str, section: str = "EQ") -> tuple:
+    return f"# sof-eq {endpoint} {section} begin", f"# sof-eq {endpoint} {section} end"
+
+
+def merge_product_conf(old: str, endpoint: str, text: str, section: str = "EQ") -> str:
+    """Return the product configuration ``old`` with the EQ (or DRC)
+    section of ``endpoint`` replaced by ``text``.
 
     Each endpoint EQ is written between ``# sof-eq <endpoint> EQ begin`` and
     ``end`` lines, so that e.g. a headphone EQ is kept when the speaker EQ
@@ -135,13 +139,13 @@ def merge_product_conf(old: str, endpoint: str, text: str) -> str:
     unless the file has only comments and those Define lines, then it is
     replaced.
     """
-    begin, end = _section_markers(endpoint)
+    begin, end = _section_markers(endpoint, section)
     ep = capitalize(endpoint)
     own_key = re.compile(rf"^\s*Define\.(PostMixerAnalogPlayback{ep}|PostMixer{ep}Playback)"
-                         r"(Iir|Fir)Blob\b")
+                         rf"({_SECTION_BLOBS[section]})Blob\b")
     section = f"{begin}\n{text.rstrip()}\n{end}\n"
     lines = old.splitlines()
-    has_markers = any(re.match(r"^# sof-eq \S+ EQ (begin|end)$", ln) for ln in lines)
+    has_markers = any(re.match(r"^# sof-eq \S+ (EQ|DRC) (begin|end)$", ln) for ln in lines)
     other = [ln for ln in lines
              if ln.strip() and not ln.lstrip().startswith("#") and not own_key.match(ln)]
     if not has_markers and not other:
@@ -159,10 +163,12 @@ def merge_product_conf(old: str, endpoint: str, text: str) -> str:
     return (head + "\n\n" if head else "") + section
 
 
-def write_product_conf(path: str, text: str, endpoint: Optional[str] = None) -> None:
+def write_product_conf(path: str, text: str, endpoint: Optional[str] = None,
+                       section: str = "EQ") -> None:
     """Write the product configuration, creating the directory. With
-    ``endpoint`` the EQ section of that endpoint in an existing file is
-    replaced and the other content is kept, see :func:`merge_product_conf`."""
+    ``endpoint`` the EQ (or DRC) section of that endpoint in an existing
+    file is replaced and the other content is kept, see
+    :func:`merge_product_conf`."""
     d: Optional[str] = os.path.dirname(path)
     if d:
         os.makedirs(d, exist_ok=True)
@@ -171,7 +177,7 @@ def write_product_conf(path: str, text: str, endpoint: Optional[str] = None) -> 
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
                 old = fh.read()
-        text = merge_product_conf(old, endpoint, text)
+        text = merge_product_conf(old, endpoint, text, section)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(text)
 
@@ -190,7 +196,7 @@ def tarball_install_hint(tar_path: str, blob_root: str) -> List[str]:
 
 
 def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: str,
-                 endpoint: str) -> List[str]:
+                 endpoint: str, section: str = "EQ") -> List[str]:
     """Return the lines that tell how to install an export from ``out_root``
     into the UCM2 ``blob_root``.
 
@@ -201,7 +207,7 @@ def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: s
     """
     q = shlex.quote
     conf = os.path.join("product_configs", sys_vendor, f"{product_name}.conf")
-    begin, end = _section_markers(endpoint)
+    begin, end = _section_markers(endpoint, section)
     return [
         f"To install, copy the blobs and the product config into {blob_root}/, e.g.",
         # mkdir first: cp -r into a missing blob_root would drop the ipc4/ level
@@ -212,3 +218,32 @@ def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: s
         f"lines from '{begin}' to '{end}' into it, or export into {blob_root}/",
         "directly so that the export merges the section into it.",
     ]
+
+
+def drc_product_conf_text(sys_vendor: str, product_name: str, endpoint: str,
+                          drc_path: Optional[str], mbdrc_path: Optional[str],
+                          descriptions: List[str], generator: str = "sof-eq") -> str:
+    """Return the UCM2 product configuration section that selects the DRC
+    and multiband DRC blobs of ``endpoint``. The topology has one of the
+    two, the blob of the other one is not used. As with the EQ, both the HDA
+    analog and the SoundWire variables are defined."""
+    ep = capitalize(endpoint)
+    out = [f"# Bespoke {endpoint} DRC for {sys_vendor} {product_name}",
+           "#",
+           f"# This file was generated with {generator} from measured speaker distortion",
+           "# limits, see https://github.com/thesofproject/sof-utils/tree/main/sof-eq",
+           "#"]
+    out += [f"# {line}" if line else "#" for line in descriptions]
+    if mbdrc_path:
+        out += ["#",
+                "# The multiband DRC blob needs a UCM2 dsp.conf with the Mbdrc bytes,",
+                "# switch and blob variables, older UCM2 versions ignore it."]
+    for title, prefix in (("HDA analog endpoint", f"PostMixerAnalogPlayback{ep}"),
+                          ("SoundWire endpoint", f"PostMixer{ep}Playback")):
+        out += ["", f"# {title}"]
+        if drc_path:
+            out.append(f"Define.{prefix}DrcBlob {ucm_quote(drc_path)}")
+        if mbdrc_path:
+            out.append(f"Define.{prefix}MbdrcBlob {ucm_quote(mbdrc_path)}")
+    out.append("")
+    return "\n".join(out)

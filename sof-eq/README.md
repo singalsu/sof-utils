@@ -135,6 +135,23 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   design, the crossover bands and the static curves of the recommended
   design.
 
+- **DRC blobs**: `drc` writes the IPC4 blob of the single band design for
+  the SOF DRC and of the recommended design for the multiband DRC (the
+  best one with 2 - 4 bands if a single band is recommended), the same
+  blobs as the SOF Octave tools `sof_example_drc.m` and
+  `sof_example_multiband_drc.m` make for the same parameters, with the
+  multiband DRC emphasis filters off. The UCM2 product configuration gets
+  a `# sof-eq <endpoint> DRC begin` ... `end` section next to the EQ
+  section, with the DRC and multiband DRC blob variables of the HDA analog
+  and SoundWire endpoints; the topology has one of the two components.
+  The DMI vendor and product are stored in the `thd` measurement file,
+  `--vendor` and `--product` override them. `--apply` (with `--ssh`) writes
+  the blob into the DRC or MBDRC bytes control of the speaker and switches
+  it on, to listen to the design. The SOF UCM2 `dsp.conf` sets DRC blobs
+  (`PostMixerSpeakerPlaybackDrcBlob`) but has no multiband DRC variables
+  yet, until it does the multiband DRC blob is set with `--apply` or
+  `sof-ctl`.
+
 ---
 
 ## Usage
@@ -170,6 +187,18 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
 # Propose the DRC or multiband DRC settings from a distortion measurement:
 ./sof-eq drc sof_eq_data/thd-<id>.csv --plots sof_eq_data
 ./sof-eq drc sof_eq_data/thd-<id>.csv --bands 3 --boost 6
+
+# Listen to the proposal on the device, then install the blobs:
+./sof-eq drc sof_eq_data/thd-<id>.csv --apply --ssh root@dut
+```
+
+The `drc` command writes:
+
+```
+ucm2_blobs_sof/ipc4/drc/<endpoint>_<vendor>_<product>_drc.bin
+ucm2_blobs_sof/ipc4/multiband_drc/<endpoint>_<vendor>_<product>_mbdrc.bin
+ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf
+ucm2_blobs_sof/sof-ctl/{drc,multiband_drc}/<endpoint>_<vendor>_<product>_{drc,mbdrc}.txt
 ```
 
 The vendor and product names are the DMI `sys_vendor` and `product_name`

@@ -166,6 +166,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--plots", metavar="DIR", help="write PNG plots of the designs into DIR")
     p.add_argument("--id", dest="meas_id", help="name in the plots and files (default: from "
                    "the measurement file name)")
+    p.add_argument("--vendor", help="DMI sys_vendor (default: from the measurement file)")
+    p.add_argument("--product", help="DMI product_name (default: from the measurement file)")
+    p.add_argument("--endpoint", default="speaker", help="endpoint (default: speaker)")
+    p.add_argument("--out", default="ucm2_blobs_sof",
+                   help="output directory for the UCM2 blobs tree (default: ucm2_blobs_sof)")
+    p.add_argument("--blob-root", default="/usr/share/alsa/ucm2/blobs/sof",
+                   help="blob directory used in the UCM product configuration")
+    p.add_argument("--no-blobs", action="store_true", help="do not write the blobs")
+    p.add_argument("--apply", action="store_true",
+                   help="write the blob into the DRC or MBDRC control of the speaker card "
+                        "and switch it on, e.g. to listen to it")
+    p.add_argument("--ssh", metavar="USER@HOST", help="the device for --apply")
+    p.add_argument("--card", type=int, metavar="N",
+                   help="the card for --apply (default: the card of the detected speaker)")
 
     p = sub.add_parser("selftest", help="check the MLS analysis with a simulated response")
 
@@ -349,6 +363,7 @@ def cmd_thd(args) -> int:
                         confirm=not args.no_confirm)
     if args.simulate:
         res = thd.measure_thd(dev.target, cfg)
+        res.vendor, res.product = "", ""
     else:
         from .devices import card_of
         if not args.no_prep:
@@ -368,6 +383,8 @@ def cmd_thd(args) -> int:
         else:
             with MaxVolume(dev.target, card, args.endpoint):
                 res = thd.measure_thd(dev.target, cfg)
+    if not args.simulate:
+        res.vendor, res.product = dev.vendor or "", dev.product or ""
     print()
     for line in thd.report(res):
         print(line)
@@ -416,7 +433,39 @@ def cmd_drc(args) -> int:
         os.makedirs(args.plots, exist_ok=True)
         for stem, spec in drc_specs(prop, meas_id):
             _plot(spec, os.path.join(args.plots, f"drc-{meas_id}-{stem}.png"))
-    return 0 if prop.recommended is not None else 1
+    if prop.recommended is None:
+        return 1
+    from . import drc_blob
+    vendor = args.vendor or res.vendor
+    product = args.product or res.product
+    if not args.no_blobs:
+        if not vendor or not product:
+            print("\nThe blobs are not written, the DMI vendor and product are not known, "
+                  "use --vendor and --product")
+        else:
+            print()
+            for fn in drc_blob.write_outputs(prop, vendor, product, args.endpoint, args.out,
+                                             args.blob_root):
+                print(f"Wrote {fn}")
+            from .ucm_conf import install_hint
+            print()
+            for line in install_hint(args.out, args.blob_root, vendor, product,
+                                     args.endpoint, section="DRC"):
+                print(line)
+    if args.apply:
+        from . import devices
+        from .target import Target
+        target = Target(args.ssh)
+        card = args.card
+        if card is None:
+            spk = devices.pick_speaker(devices.list_pcms(target, "aplay"))
+            if spk is None:
+                print("Cannot detect the speaker card, use --card", file=sys.stderr)
+                return 1
+            card = spk.card
+        print(f"\nApply to card {card} of {target.name}:")
+        drc_blob.apply_blobs(target, card, prop, args.endpoint)
+    return 0
 
 
 def _thd_id(path: str) -> str:
