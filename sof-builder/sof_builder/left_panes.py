@@ -273,7 +273,7 @@ class LeftNavigationPanel(Gtk.Box):
         # Column 1: Summary (auto-sized initially, or fixed when resized/restored)
         r1 = Gtk.CellRendererText()
         r1.set_padding(4, 2)
-        r1.set_property("foreground", "#8fa3bf")
+        r1.set_property("foreground", "#a1a1a1")
         c1 = Gtk.TreeViewColumn(col_titles[1], r1, text=1)
         c1.set_sizing(Gtk.TreeViewColumnSizing.AUTOSIZE)
         c1.set_resizable(True)

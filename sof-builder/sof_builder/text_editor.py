@@ -513,7 +513,7 @@ class TopologyTextEditor(Gtk.Box):
         if table.lookup("syn_keyword") is not None:
             return
 
-        t_cur = self.buffer.create_tag("syn_cur_line", background="#182030")
+        t_cur = self.buffer.create_tag("syn_cur_line", background="#1f1f1f")
         t_cur.set_priority(0)
 
         self.buffer.create_tag("syn_brace", foreground="#ffd166", weight=Pango.Weight.BOLD)
@@ -654,11 +654,11 @@ class TopologyTextEditor(Gtk.Box):
         width: int,
         height: int,
     ) -> None:
-        cr.set_source_rgb(0.078, 0.098, 0.137)
+        cr.set_source_rgb(0.098, 0.098, 0.098)
         cr.rectangle(0, 0, width, height)
         cr.fill()
 
-        cr.set_source_rgb(0.18, 0.22, 0.30)
+        cr.set_source_rgb(0.22, 0.22, 0.22)
         cr.set_line_width(1.0)
         cr.move_to(width - 0.5, 0)
         cr.line_to(width - 0.5, height)
@@ -702,7 +702,7 @@ class TopologyTextEditor(Gtk.Box):
                 if self._error_line == ln1:
                     cr.set_source_rgb(0.98, 0.55, 0.55)
                 elif ln0 == cur_line_0:
-                    cr.set_source_rgb(0.85, 0.92, 1.0)
+                    cr.set_source_rgb(0.91, 0.91, 0.91)
                 else:
                     cr.set_source_rgb(0.45, 0.53, 0.65)
                 cr.move_to(text_x, text_y)

@@ -4071,7 +4071,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         )
         buf.create_tag(
             "vlog_dim",
-            foreground="#94a3b8",
+            foreground="#a1a1a1",
         )
 
     def _ensure_telemetry_log_page(self) -> int:
@@ -4317,8 +4317,8 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                         "",
                         False,
                         "Click [▶ Run in Testbench] to populate cores, pipelines, modules, pin buffers, and violations.",
-                        "#94a3b8",
-                        "#181c26",
+                        "#a1a1a1",
+                        "#1c1c1c",
                         False,
                         int(Pango.Weight.NORMAL),
                         "",
@@ -4418,8 +4418,8 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
             prog_txt: str = "",
             prog_vis: bool = False,
             details: str = "",
-            fg: str = "#e2e8f0",
-            bg: str = "#181c26",
+            fg: str = "#e7e7e7",
+            bg: str = "#1c1c1c",
             bg_set: bool = False,
             weight: int = W_NORM,
             row_key: str = "",
@@ -4438,8 +4438,8 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                 "prog_txt": prog_txt,
                 "prog_vis": bool(prog_vis),
                 "details": details,
-                "fg": fg or "#e2e8f0",
-                "bg": bg or "#181c26",
+                "fg": fg or "#e7e7e7",
+                "bg": bg or "#1c1c1c",
                 "bg_set": bool(bg_set),
                 "weight": weight,
                 "row_key": row_key,
@@ -4688,7 +4688,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                         f"CPC={m.effective_cpc:,} (v={m.cpc_violations}) | IBS={m.ibs}B OBS={m.obs}B | Heap={m.heap_bytes:,}B | "
                         f"Audio={m.in_rms_db:+.1f}→{m.out_rms_db:+.1f}dBFS"
                     ),
-                    fg="#ff6b6b" if has_v else "#cbd5e1",
+                    fg="#ff6b6b" if has_v else "#d4d4d4",
                 )
             ]
 
@@ -4887,7 +4887,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                 prog_vis=True,
                 details="Expand any module to inspect CPC cycle budget, input/output pin ring buffers, and connected Source/Sink peers",
                 fg="#7ec8ff",
-                bg="#162032",
+                bg="#1f1f1f",
                 bg_set=True,
                 weight=W_BOLD,
                 category="modules",
@@ -4934,7 +4934,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                     prog_txt=f"{int((m.peak_cycles * 100.0) / max(1, m.effective_cpc))}% CPC" if m.effective_cpc > 0 else "",
                     prog_vis=m.effective_cpc > 0,
                     details=f"{m.domain}•{m.mem_type} | {m.avg_kcps}/{m.peak_kcps} KCPS | IBS={m.ibs}B OBS={m.obs}B",
-                    fg="#ff6b6b" if m.comp_id in mod_violations_map else "#cbd5e1",
+                    fg="#ff6b6b" if m.comp_id in mod_violations_map else "#d4d4d4",
                     row_key=f"pipe_mod:{p.pipeline_id}:{m.comp_id}",
                     meta={"kind": "module", "comp_id": m.comp_id, "widget_name": m.widget_name or m.module_name, "mod_obj": m},
                 )
@@ -4968,7 +4968,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                 prog_vis=bool(telem.cores),
                 details="Hardware DSP core utilization, LL tick deadlines, and per-pipeline period budgets",
                 fg="#7ec8ff",
-                bg="#162032",
+                bg="#1f1f1f",
                 bg_set=True,
                 weight=W_BOLD,
                 category="cores_pipes",
@@ -5032,7 +5032,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                     title=f"🎛 [numid={kc.numid}] {kc.name}",
                     status=f"[{','.join(str(v) for v in kc.values)}]",
                     details=f"type={kc.type_str} ({kc.iface_str}) | access={kc.access_str} | range=[{kc.min_val}..{kc.max_val}] | widget={kc.target_widget}",
-                    fg="#cbd5e1",
+                    fg="#d4d4d4",
                     row_key=f"kc_row:{kc.numid}",
                     meta={"kind": "kcontrol", "widget_name": kc.target_widget},
                 )
@@ -5061,7 +5061,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                         title=f"sched-telem[{idx_l}]",
                         status="ALERT" if is_err_ln else "LOG",
                         details=raw_ln.strip(),
-                        fg="#ff6b6b" if is_err_ln else "#94a3b8",
+                        fg="#ff6b6b" if is_err_ln else "#a1a1a1",
                     )
                 )
             for idx_l, raw_ln in enumerate((telem.shell_mod_buffers or "").splitlines()):
@@ -5072,7 +5072,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                         title=f"mod-buffers[{idx_l}]",
                         status="BUF",
                         details=raw_ln.strip(),
-                        fg="#94a3b8",
+                        fg="#a1a1a1",
                     )
                 )
             sys_children.append(
@@ -5080,7 +5080,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                     title=f"📜 Raw Shell Telemetry Lines ({len(raw_rows)} lines)",
                     status="sched-telem / mod-buffers",
                     details="Searchable raw testbench CLI output lines",
-                    fg="#94a3b8",
+                    fg="#a1a1a1",
                     children=raw_rows,
                 )
             )
@@ -5094,7 +5094,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                 prog_vis=telem.dapm_total_nodes > 0,
                 details=f"{telem.platform} • FW v{telem.fw_version} • {len(telem.kcontrols)} Kcontrols",
                 fg="#7ec8ff",
-                bg="#162032",
+                bg="#1f1f1f",
                 bg_set=True,
                 weight=W_BOLD,
                 category="system",
@@ -5152,8 +5152,8 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
                         nd["prog_txt"],
                         nd["prog_vis"],
                         nd["details"],
-                        nd["fg"] or "#e2e8f0",
-                        nd["bg"] or "#181c26",
+                        nd["fg"] or "#e7e7e7",
+                        nd["bg"] or "#1c1c1c",
                         nd["bg_set"],
                         nd["weight"],
                         nd["row_key"],

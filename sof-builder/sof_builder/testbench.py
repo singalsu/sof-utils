@@ -4291,7 +4291,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
         # Overall dark background
         bounds = Graphene.Rect.alloc()
         bounds.init(0.0, 0.0, w, h)
-        snapshot.append_color(self._rgba(0.06, 0.07, 0.10, 1.0), bounds)
+        snapshot.append_color(self._rgba(0.07, 0.07, 0.07, 1.0), bounds)
 
         num_in_lanes = min(16, max(1, len(self.multi_in_labels), len(self.multi_in_samples)))
         num_out_lanes = min(16, max(1, len(self.multi_out_labels), len(self.multi_out_samples)))
@@ -4534,7 +4534,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
         # Lane background & header strip
         lane_rect = Graphene.Rect.alloc()
         lane_rect.init(lane_x, lane_y, lane_w, lane_h)
-        snapshot.append_color(self._rgba(0.08, 0.10, 0.14, 1.0), lane_rect)
+        snapshot.append_color(self._rgba(0.10, 0.10, 0.10, 1.0), lane_rect)
 
         hdr_rect = Graphene.Rect.alloc()
         hdr_rect.init(lane_x, lane_y, lane_w, hdr_h)
@@ -4544,11 +4544,11 @@ class WaveformSnapshotWidget(Gtk.Widget):
         gut_x = max(2.0, lane_x - left_gutter + 2.0)
         gut_rect = Graphene.Rect.alloc()
         gut_rect.init(gut_x, lane_y, left_gutter - 4.0, lane_h)
-        snapshot.append_color(self._rgba(0.07, 0.08, 0.12, 1.0), gut_rect)
+        snapshot.append_color(self._rgba(0.08, 0.08, 0.08, 1.0), gut_rect)
 
         # Y-axis scale labels in left gutter
         full_scale_val = 1.0 / max(0.1, self.amp_zoom)
-        axis_col = self._rgba(0.62, 0.68, 0.78, 0.95)
+        axis_col = self._rgba(0.67, 0.67, 0.67, 0.95)
         self._draw_text(
             snapshot,
             f"+{full_scale_val:.2g}",
@@ -4590,7 +4590,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
         snapshot.append_stroke(
             grid_pb.to_path(),
             Gsk.Stroke.new(1.0),
-            self._rgba(0.14, 0.17, 0.23, 0.85),
+            self._rgba(0.17, 0.17, 0.17, 0.85),
         )
 
         # Zero line
@@ -4600,7 +4600,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
         snapshot.append_stroke(
             zpb.to_path(),
             Gsk.Stroke.new(1.1),
-            self._rgba(0.24, 0.30, 0.40, 1.0),
+            self._rgba(0.29, 0.29, 0.29, 1.0),
         )
 
         # Header labels (Left: Stream Title & Format; Right: Peak/RMS/Frames)
@@ -4628,7 +4628,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
             pt = Graphene.Point.alloc()
             pt.init(lane_x + lane_w - mw - 8.0, lane_y + 2.5)
             snapshot.translate(pt)
-            snapshot.append_layout(m_layout, self._rgba(0.84, 0.90, 0.96, 0.95))
+            snapshot.append_layout(m_layout, self._rgba(0.89, 0.89, 0.89, 0.95))
             snapshot.restore()
 
         # Clip & Draw Waveform Trace inside body rect
@@ -4688,7 +4688,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
                 lane_x + 14.0,
                 mid_y - 7.0,
                 "Sans Italic 8.5",
-                self._rgba(0.55, 0.62, 0.72, 0.85),
+                self._rgba(0.61, 0.61, 0.61, 0.85),
             )
 
         snapshot.pop()
@@ -4699,7 +4699,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
         snapshot.append_stroke(
             b_pb.to_path(),
             Gsk.Stroke.new(1.0),
-            self._rgba(0.20, 0.25, 0.34, 1.0),
+            self._rgba(0.25, 0.25, 0.25, 1.0),
         )
 
     def _draw_time_ruler(
@@ -4716,7 +4716,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
     ) -> None:
         r_rect = Graphene.Rect.alloc()
         r_rect.init(plot_x, ruler_y, plot_w, ruler_h)
-        snapshot.append_color(self._rgba(0.07, 0.08, 0.12, 1.0), r_rect)
+        snapshot.append_color(self._rgba(0.08, 0.08, 0.08, 1.0), r_rect)
 
         gut_x = max(4.0, plot_x - left_gutter + 4.0)
         self._draw_text(
@@ -4725,12 +4725,12 @@ class WaveformSnapshotWidget(Gtk.Widget):
             gut_x,
             ruler_y + 3.0,
             "Sans Bold 7",
-            self._rgba(0.55, 0.62, 0.72, 0.9),
+            self._rgba(0.61, 0.61, 0.61, 0.9),
         )
 
         n_ticks = 3 if plot_w < 380.0 else (4 if plot_w < 560.0 else 6)
         rate = float(max(1, self.sample_rate))
-        tick_col = self._rgba(0.72, 0.78, 0.88, 0.95)
+        tick_col = self._rgba(0.78, 0.78, 0.78, 0.95)
         for ti in range(n_ticks + 1):
             frac = ti / float(n_ticks)
             smp_idx = start_idx + int(round(frac * (vis_count - 1)))
@@ -4748,7 +4748,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
             sb_y = ruler_y + ruler_h - 3.5
             track_rect = Graphene.Rect.alloc()
             track_rect.init(plot_x, sb_y, plot_w, 3.0)
-            snapshot.append_color(self._rgba(0.14, 0.17, 0.24, 1.0), track_rect)
+            snapshot.append_color(self._rgba(0.17, 0.17, 0.17, 1.0), track_rect)
 
             thumb_x = plot_x + (start_idx / float(total_count)) * plot_w
             thumb_w = max(12.0, min(plot_w, (vis_count / float(total_count)) * plot_w))
@@ -4817,7 +4817,7 @@ class WaveformSnapshotWidget(Gtk.Widget):
         by = min(bot_y - th - 6.0, max(top_y + 20.0, hy - th - 8.0)) if hy > 0.0 else top_y + 20.0
         bg_rect = Graphene.Rect.alloc()
         bg_rect.init(bx - 5.0, by - 2.0, float(tw + 10), float(th + 4))
-        snapshot.append_color(self._rgba(0.05, 0.06, 0.09, 0.92), bg_rect)
+        snapshot.append_color(self._rgba(0.06, 0.06, 0.06, 0.92), bg_rect)
 
         b_pb = Gsk.PathBuilder.new()
         b_pb.add_rect(bg_rect)
@@ -5909,7 +5909,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
         # Overall dark background
         bg_rect = Graphene.Rect.alloc()
         bg_rect.init(0.0, 0.0, w, h)
-        snapshot.append_color(self._rgba(0.07, 0.08, 0.11, 1.0), bg_rect)
+        snapshot.append_color(self._rgba(0.08, 0.08, 0.08, 1.0), bg_rect)
 
         telem = self.telemetry
         has_sched_data = bool(
@@ -5927,7 +5927,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 16.0,
                 h * 0.45,
                 "Sans Italic 9.5",
-                self._rgba(0.62, 0.68, 0.78, 0.85),
+                self._rgba(0.67, 0.67, 0.67, 0.85),
                 max_w=w - 32.0,
             )
             return
@@ -5960,8 +5960,8 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             0.0,
             w,
             top_header_h,
-            self._rgba(0.10, 0.12, 0.17, 1.0),
-            self._rgba(0.22, 0.26, 0.34, 0.9),
+            self._rgba(0.12, 0.12, 0.12, 1.0),
+            self._rgba(0.25, 0.25, 0.25, 0.9),
             1.0,
         )
         active_pipes = sorted(telem.pipelines, key=lambda p: p.pipeline_id)
@@ -5995,7 +5995,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             8.0,
             3.0,
             "Monospace Bold 8",
-            self._rgba(0.84, 0.91, 0.98, 1.0),
+            self._rgba(0.90, 0.90, 0.90, 1.0),
             max_w=w * 0.62,
         )
 
@@ -6027,7 +6027,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 leg_x + 6.0,
                 3.5,
                 "Monospace Bold 7.5",
-                self._rgba(0.95, 0.97, 1.0, 1.0),
+                self._rgba(0.97, 0.97, 0.97, 1.0),
             )
 
         # ------------------------------------------------------------------
@@ -6074,9 +6074,9 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             is_enabled = bool(c_info.enabled) if c_info else (cid == 0 or has_work)
 
             bg_col = (
-                self._rgba(0.09, 0.11, 0.16, 1.0)
+                self._rgba(0.11, 0.11, 0.11, 1.0)
                 if (cid % 2 == 0)
-                else self._rgba(0.075, 0.09, 0.135, 1.0)
+                else self._rgba(0.090, 0.090, 0.090, 1.0)
             )
             self._draw_rect_fill_stroke(
                 snapshot,
@@ -6085,18 +6085,18 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 w,
                 lane_h,
                 bg_col,
-                self._rgba(0.18, 0.22, 0.30, 0.85),
+                self._rgba(0.22, 0.22, 0.22, 0.85),
                 1.0,
             )
 
             # Left Y-Axis Core ID Gutter
             gutter_bg = (
-                self._rgba(0.12, 0.16, 0.23, 1.0)
+                self._rgba(0.16, 0.16, 0.16, 1.0)
                 if has_work
                 else (
-                    self._rgba(0.10, 0.12, 0.17, 1.0)
+                    self._rgba(0.12, 0.12, 0.12, 1.0)
                     if is_enabled
-                    else self._rgba(0.08, 0.09, 0.12, 1.0)
+                    else self._rgba(0.09, 0.09, 0.09, 1.0)
                 )
             )
             self._draw_rect_fill_stroke(
@@ -6106,7 +6106,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 gutter_w,
                 lane_h,
                 gutter_bg,
-                self._rgba(0.24, 0.29, 0.38, 0.9),
+                self._rgba(0.29, 0.29, 0.29, 0.9),
                 1.0,
             )
 
@@ -6118,9 +6118,9 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 self._rgba(0.45, 0.88, 1.0, 1.0)
                 if has_work
                 else (
-                    self._rgba(0.75, 0.82, 0.90, 0.9)
+                    self._rgba(0.81, 0.81, 0.81, 0.9)
                     if is_enabled
-                    else self._rgba(0.48, 0.52, 0.60, 0.75)
+                    else self._rgba(0.52, 0.52, 0.52, 0.75)
                 )
             )
             self._draw_text(
@@ -6148,7 +6148,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                     6.0,
                     ly + min(lane_h - 11.0, 13.5),
                     "Monospace 7",
-                    self._rgba(0.72, 0.79, 0.88, 0.9),
+                    self._rgba(0.78, 0.78, 0.78, 0.9),
                     max_w=gutter_w - 10.0,
                 )
 
@@ -6162,7 +6162,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                         bar_y,
                         bar_w,
                         3.5,
-                        self._rgba(0.05, 0.06, 0.09, 0.9),
+                        self._rgba(0.06, 0.06, 0.06, 0.9),
                         None,
                     )
                     fill_ratio = min(1.0, max(0.03 if has_work else 0.0, util_pct / 25.0))
@@ -6205,7 +6205,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 snapshot.append_stroke(
                     pb.to_path(),
                     Gsk.Stroke.new(1.0 if is_major else 0.6),
-                    self._rgba(0.26, 0.32, 0.44, 0.55 if is_major else 0.25),
+                    self._rgba(0.32, 0.32, 0.32, 0.55 if is_major else 0.25),
                 )
 
                 # Sub-tick 0.25ms / 0.5ms grid lines when zoomed in
@@ -6219,7 +6219,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                             snapshot.append_stroke(
                                 spb.to_path(),
                                 Gsk.Stroke.new(0.5),
-                                self._rgba(0.20, 0.25, 0.35, 0.22),
+                                self._rgba(0.25, 0.25, 0.25, 0.22),
                             )
 
         # Render Pipeline & Module execution blocks inside each Core lane along the Time X-axis
@@ -6328,7 +6328,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                             cur_px + 3.0,
                             ly + 1.5,
                             "Monospace Bold 7",
-                            self._rgba(0.96, 0.98, 1.0, 0.98),
+                            self._rgba(0.98, 0.98, 0.98, 0.98),
                             max_w=pw - 4.0,
                         )
                     self._hit_boxes.append(
@@ -6586,8 +6586,8 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             lanes_bot_y,
             w,
             time_axis_h,
-            self._rgba(0.10, 0.12, 0.17, 1.0),
-            self._rgba(0.24, 0.28, 0.38, 0.9),
+            self._rgba(0.12, 0.12, 0.12, 1.0),
+            self._rgba(0.28, 0.28, 0.28, 0.9),
             1.0,
         )
         self._draw_text(
@@ -6596,7 +6596,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             6.0,
             lanes_bot_y + 2.5,
             "Monospace Bold 7.5",
-            self._rgba(0.75, 0.82, 0.92, 0.95),
+            self._rgba(0.81, 0.81, 0.81, 0.95),
             max_w=gutter_w - 8.0,
         )
 
@@ -6611,7 +6611,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                     tx + 2.0,
                     lanes_bot_y + 2.5,
                     "Monospace 7.5",
-                    self._rgba(0.82, 0.88, 0.96, 0.95),
+                    self._rgba(0.87, 0.87, 0.87, 0.95),
                 )
 
         snapshot.pop()
@@ -6626,8 +6626,8 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             buf_section_y,
             w,
             buf_hdr_h,
-            self._rgba(0.11, 0.14, 0.20, 1.0),
-            self._rgba(0.25, 0.30, 0.40, 0.95),
+            self._rgba(0.14, 0.14, 0.14, 1.0),
+            self._rgba(0.29, 0.29, 0.29, 0.95),
             1.0,
         )
 
@@ -6651,7 +6651,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             8.0,
             buf_section_y + 2.5,
             "Monospace Bold 8",
-            self._rgba(0.84, 0.92, 0.98, 1.0),
+            self._rgba(0.91, 0.91, 0.91, 1.0),
             max_w=max(120.0, w - hdr_badge_w - 20.0),
         )
 
@@ -6738,12 +6738,12 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             if ry + row_h >= rows_top_y and ry <= rows_top_y + rows_viewport_h:
                 is_hov = self._hovered_comp_id == m_obj.comp_id
                 row_bg = (
-                    self._rgba(0.16, 0.22, 0.32, 0.95)
+                    self._rgba(0.22, 0.22, 0.22, 0.95)
                     if is_hov
                     else (
-                        self._rgba(0.085, 0.10, 0.145, 0.95)
+                        self._rgba(0.102, 0.102, 0.102, 0.95)
                         if (idx % 2 == 0)
-                        else self._rgba(0.075, 0.09, 0.13, 0.95)
+                        else self._rgba(0.090, 0.090, 0.090, 0.95)
                     )
                 )
                 self._draw_rect_fill_stroke(
@@ -6753,7 +6753,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                     w,
                     row_h,
                     row_bg,
-                    self._rgba(0.20, 0.25, 0.34, 0.75),
+                    self._rgba(0.25, 0.25, 0.25, 0.75),
                     0.8,
                 )
 
@@ -6778,7 +6778,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                     8.0,
                     ry + 2.0,
                     "Monospace Bold 8",
-                    self._rgba(1.0, 0.80, 0.80, 1.0) if m_vlist else self._rgba(0.94, 0.97, 1.0, 1.0),
+                    self._rgba(1.0, 0.80, 0.80, 1.0) if m_vlist else self._rgba(0.96, 0.96, 0.96, 1.0),
                     max_w=col_mod_w - 12.0,
                 )
                 m_sub = (
@@ -6791,7 +6791,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                     8.0,
                     ry + 15.0,
                     "Monospace 7",
-                    self._rgba(0.68, 0.76, 0.86, 0.92),
+                    self._rgba(0.75, 0.75, 0.75, 0.92),
                     max_w=col_mod_w - 12.0,
                 )
 
@@ -6805,7 +6805,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                     ex_x,
                     ry + 2.0,
                     "Monospace Bold 7.5",
-                    self._rgba(0.86, 0.92, 0.98, 0.95),
+                    self._rgba(0.91, 0.91, 0.91, 0.95),
                     max_w=col_exec_w - 6.0,
                 )
 
@@ -7115,7 +7115,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 x,
                 y + 8.0,
                 "Monospace Italic 7",
-                self._rgba(0.48, 0.54, 0.64, 0.75),
+                self._rgba(0.53, 0.53, 0.53, 0.75),
                 max_w=w,
             )
             return
@@ -7158,8 +7158,8 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             bar_y,
             bar_w,
             bar_h,
-            self._rgba(0.05, 0.06, 0.09, 0.95),
-            self._rgba(0.24, 0.30, 0.40, 0.85),
+            self._rgba(0.06, 0.06, 0.06, 0.95),
+            self._rgba(0.29, 0.29, 0.29, 0.85),
             0.8,
         )
 
@@ -7196,7 +7196,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             x + 4.0,
             bar_y - 0.5,
             "Monospace Bold 6.5",
-            self._rgba(0.96, 0.98, 1.0, 0.95),
+            self._rgba(0.98, 0.98, 0.98, 0.95),
             max_w=bar_w - 6.0,
         )
 
@@ -7212,8 +7212,8 @@ class SchedulingTelemetryWidget(Gtk.Widget):
                 sy,
                 spark_w,
                 sh,
-                self._rgba(0.04, 0.05, 0.08, 0.95),
-                self._rgba(0.22, 0.28, 0.38, 0.8),
+                self._rgba(0.05, 0.05, 0.05, 0.95),
+                self._rgba(0.27, 0.27, 0.27, 0.8),
                 0.7,
             )
             smps = p0.samples
@@ -7334,7 +7334,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
             by,
             box_w,
             box_h,
-            self._rgba(0.04, 0.05, 0.08, 0.95),
+            self._rgba(0.05, 0.05, 0.05, 0.95),
             self._rgba(0.98, 0.84, 0.34, 0.90),
             1.1,
         )
@@ -7342,7 +7342,7 @@ class SchedulingTelemetryWidget(Gtk.Widget):
         pt = Graphene.Point.alloc()
         pt.init(bx + 7.0, by + 5.0)
         snapshot.translate(pt)
-        snapshot.append_layout(layout, self._rgba(0.96, 0.97, 1.0, 1.0))
+        snapshot.append_layout(layout, self._rgba(0.97, 0.97, 0.97, 1.0))
         snapshot.restore()
 
 

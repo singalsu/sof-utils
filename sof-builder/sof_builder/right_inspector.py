@@ -118,7 +118,7 @@ class RightAttributeInspector(Gtk.Box):
         # Column 2: Metadata / Constraints / Origin (auto-sized to fit full constraints text)
         r_meta = Gtk.CellRendererText()
         r_meta.set_padding(4, 2)
-        r_meta.set_property("foreground", "#8fa3bf")
+        r_meta.set_property("foreground", "#a1a1a1")
         col_meta = Gtk.TreeViewColumn("Constraints / Origin", r_meta, text=2)
         col_meta.set_sizing(Gtk.TreeViewColumnSizing.AUTOSIZE)
         col_meta.set_resizable(True)
@@ -198,11 +198,11 @@ class RightAttributeInspector(Gtk.Box):
         meta_str = " • ".join(meta_parts)
 
         if node.is_immutable:
-            fg = "#9aa5b4"
+            fg = "#a4a4a4"
         elif node.origin == "instance":
             fg = "#6ee7b7"
         else:
-            fg = "#e2e8f0"
+            fg = "#e7e7e7"
 
         it = self.store.append(parent_iter, [node.key, val_str, meta_str, editable, fg])
         path_str = self.store.get_path(it).to_string()

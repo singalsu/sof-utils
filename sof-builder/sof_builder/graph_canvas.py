@@ -62,31 +62,31 @@ CATEGORY_COLORS: Dict[str, Tuple[Gdk.RGBA, Gdk.RGBA]] = {
     "control_switch": (rgba(0.86, 0.56, 0.12, 1.0), rgba(0.24, 0.18, 0.10, 0.96)),
     "control_bytes": (rgba(0.12, 0.66, 0.84, 1.0), rgba(0.10, 0.19, 0.24, 0.96)),
     "control_enum": (rgba(0.86, 0.24, 0.42, 1.0), rgba(0.24, 0.11, 0.16, 0.96)),
-    "base": (rgba(0.36, 0.44, 0.54, 1.0), rgba(0.14, 0.16, 0.20, 0.96)),
+    "base": (rgba(0.43, 0.43, 0.43, 1.0), rgba(0.16, 0.16, 0.16, 0.96)),
     "pipeline": (rgba(0.25, 0.48, 0.72, 1.0), rgba(0.12, 0.17, 0.23, 0.96)),
     "testbench_io": (rgba(0.15, 0.62, 0.42, 1.0), rgba(0.11, 0.18, 0.16, 0.97)),
     "pin_fmt_in": (rgba(0.11, 0.46, 0.68, 1.0), rgba(0.08, 0.14, 0.21, 0.96)),
     "pin_fmt_out": (rgba(0.13, 0.54, 0.42, 1.0), rgba(0.08, 0.16, 0.14, 0.96)),
 }
 
-BG_COLOR = rgba(0.08, 0.09, 0.12, 1.0)
-GRID_COLOR = rgba(0.16, 0.18, 0.23, 1.0)
+BG_COLOR = rgba(0.09, 0.09, 0.09, 1.0)
+GRID_COLOR = rgba(0.18, 0.18, 0.18, 1.0)
 CONTAINER_FILL_PB = rgba(0.14, 0.24, 0.38, 0.22)
 CONTAINER_FILL_CAP = rgba(0.14, 0.36, 0.26, 0.22)
 CONTAINER_BORDER_PB = rgba(0.28, 0.52, 0.82, 0.48)
 CONTAINER_BORDER_CAP = rgba(0.28, 0.72, 0.48, 0.48)
-NODE_BORDER_NORMAL = rgba(0.30, 0.35, 0.44, 0.90)
+NODE_BORDER_NORMAL = rgba(0.35, 0.35, 0.35, 0.90)
 NODE_BORDER_SELECTED = rgba(0.35, 0.78, 1.00, 1.00)
 NODE_BORDER_PROBED = rgba(0.06, 0.73, 0.51, 0.98)
 NODE_BORDER_POWERED = rgba(0.22, 0.74, 0.97, 0.72)
 NODE_SHADOW_SELECTED = rgba(0.20, 0.68, 1.00, 0.45)
 TAP_BG_ACTIVE = rgba(0.06, 0.73, 0.51, 0.95)
-TAP_BG_IDLE = rgba(0.06, 0.09, 0.16, 0.50)
-TAP_FG_IDLE = rgba(0.80, 0.84, 0.88, 0.90)
+TAP_BG_IDLE = rgba(0.09, 0.09, 0.09, 0.50)
+TAP_FG_IDLE = rgba(0.84, 0.84, 0.84, 0.90)
 TELEM_SUB_FG = rgba(0.49, 0.83, 0.99, 0.95)
 TEXT_WHITE = rgba(0.95, 0.97, 1.00, 1.0)
-TEXT_MUTED = rgba(0.68, 0.74, 0.82, 1.0)
-BADGE_BG = rgba(0.18, 0.22, 0.30, 0.95)
+TEXT_MUTED = rgba(0.73, 0.73, 0.73, 1.0)
+BADGE_BG = rgba(0.22, 0.22, 0.22, 0.95)
 BADGE_FG = rgba(0.78, 0.88, 1.00, 1.0)
 PORT_IN_COLOR = rgba(0.32, 0.82, 0.96, 1.0)
 PORT_OUT_COLOR = rgba(0.98, 0.68, 0.26, 1.0)
@@ -1512,7 +1512,7 @@ class TopologyGraphCanvas(Gtk.Widget):
         for lyt, col, gap in (
             (l_badge, accent_col, 4.0),
             (l_head, TEXT_WHITE, 4.0),
-            (l_det, rgba(0.84, 0.92, 0.96, 1.0), 0.0),
+            (l_det, rgba(0.91, 0.91, 0.91, 1.0), 0.0),
         ):
             _, ext = lyt.get_pixel_extents()
             snapshot.save()
@@ -1944,7 +1944,7 @@ class TopologyGraphCanvas(Gtk.Widget):
             pt = Graphene.Point.alloc()
             pt.init(gx + 5.0, gy + 1.5)
             snapshot.translate(pt)
-            snapshot.append_layout(lyt, TEXT_WHITE if any_sel else rgba(0.90, 0.95, 1.0, 0.92))
+            snapshot.append_layout(lyt, TEXT_WHITE if any_sel else rgba(0.94, 0.94, 0.94, 0.92))
             snapshot.restore()
 
             # Single color-coordinated dashed connector from top-center of module's kcontrol group to parent module bottom
@@ -2030,7 +2030,7 @@ class TopologyGraphCanvas(Gtk.Widget):
             t_rr = Gsk.RoundedRect()
             t_rr.init_from_rect(t_rect, 4.0)
             snapshot.push_rounded_clip(t_rr)
-            snapshot.append_color(rgba(0.07, 0.08, 0.12, 0.96), t_rect)
+            snapshot.append_color(rgba(0.08, 0.08, 0.08, 0.96), t_rect)
             if frac > 0.0:
                 fill_h = track_h * frac
                 f_rect = Graphene.Rect.alloc()
@@ -2090,7 +2090,7 @@ class TopologyGraphCanvas(Gtk.Widget):
             snapshot.save()
             pt.init(node.x + node.width - float(tag_ext.width) - 4.0, node.y + 2.5)
             snapshot.translate(pt)
-            snapshot.append_layout(tag_layout, rgba(0.92, 0.96, 1.0, 0.88))
+            snapshot.append_layout(tag_layout, rgba(0.96, 0.96, 0.96, 0.88))
             snapshot.restore()
 
             ctrl_y = node.y + 18.0
@@ -2115,7 +2115,7 @@ class TopologyGraphCanvas(Gtk.Widget):
                     snapshot,
                     cx,
                     cy,
-                    rgba(0.65, 1.0, 0.80, 1.0) if is_on else rgba(0.75, 0.78, 0.84, 0.9),
+                    rgba(0.65, 1.0, 0.80, 1.0) if is_on else rgba(0.78, 0.78, 0.78, 0.9),
                     radius=5.5,
                 )
                 sw_txt = "ON (Active)" if is_on else "OFF (Muted)"
@@ -2133,7 +2133,7 @@ class TopologyGraphCanvas(Gtk.Widget):
                 box_rr = Gsk.RoundedRect()
                 box_rr.init_from_rect(box_rect, 4.5)
                 snapshot.push_rounded_clip(box_rr)
-                snapshot.append_color(rgba(0.08, 0.11, 0.15, 0.96), box_rect)
+                snapshot.append_color(rgba(0.11, 0.11, 0.11, 0.96), box_rect)
                 snapshot.pop()
                 eb_col = rgba(0.86, 0.28, 0.48, 0.95)
                 snapshot.append_border(box_rr, [1.0, 1.0, 1.0, 1.0], [eb_col, eb_col, eb_col, eb_col])
@@ -2163,7 +2163,7 @@ class TopologyGraphCanvas(Gtk.Widget):
                 f_rr = Gsk.RoundedRect()
                 f_rr.init_from_rect(f_rect, 4.5)
                 snapshot.push_rounded_clip(f_rr)
-                snapshot.append_color(rgba(0.08, 0.12, 0.16, 0.96), f_rect)
+                snapshot.append_color(rgba(0.11, 0.11, 0.11, 0.96), f_rect)
                 snapshot.pop()
                 fb_col = rgba(0.18, 0.68, 0.88, 0.95)
                 snapshot.append_border(f_rr, [1.0, 1.0, 1.0, 1.0], [fb_col, fb_col, fb_col, fb_col])
@@ -2207,8 +2207,8 @@ class TopologyGraphCanvas(Gtk.Widget):
         sig_type = str(node.config.get_scalar("signal_type", "sine_997")).lower()
         pipes_str = str(node.config.get_scalar("target_pipelines", ""))
 
-        header_col = rgba(0.14, 0.58, 0.38, 1.0) if is_enabled else rgba(0.24, 0.29, 0.38, 1.0)
-        body_col = rgba(0.10, 0.16, 0.15, 0.97) if is_enabled else rgba(0.12, 0.14, 0.18, 0.96)
+        header_col = rgba(0.14, 0.58, 0.38, 1.0) if is_enabled else rgba(0.29, 0.29, 0.29, 1.0)
+        body_col = rgba(0.10, 0.16, 0.15, 0.97) if is_enabled else rgba(0.14, 0.14, 0.14, 0.96)
 
         snapshot.push_rounded_clip(rrect)
         snapshot.append_color(body_col, rect)
@@ -2287,7 +2287,7 @@ class TopologyGraphCanvas(Gtk.Widget):
         sel_rr = Gsk.RoundedRect()
         sel_rr.init_from_rect(sel_rect, 4.5)
         snapshot.push_rounded_clip(sel_rr)
-        snapshot.append_color(rgba(0.08, 0.10, 0.14, 0.95), sel_rect)
+        snapshot.append_color(rgba(0.10, 0.10, 0.10, 0.95), sel_rect)
         snapshot.pop()
         sel_bcol = (
             rgba(0.30, 0.72, 0.88, 0.95)
@@ -2433,7 +2433,7 @@ class TopologyGraphCanvas(Gtk.Widget):
         # 3 compact datasheet capability lines (fmt / rate / ch)
         rows = [
             ("fmt:", f_line, rgba(0.76, 0.94, 1.0, 0.98) if is_in else rgba(1.0, 0.88, 0.64, 0.98)),
-            ("rate:", r_line, rgba(0.90, 0.94, 0.98, 0.95)),
+            ("rate:", r_line, rgba(0.94, 0.94, 0.94, 0.95)),
             ("ch:", c_line, rgba(0.74, 0.82, 0.90, 0.92)),
         ]
         ry = node.y + 19.0
@@ -2752,7 +2752,7 @@ class TopologyGraphCanvas(Gtk.Widget):
         rrect = Gsk.RoundedRect()
         rrect.init_from_rect(rect, 6.0)
         snapshot.push_rounded_clip(rrect)
-        snapshot.append_color(rgba(0.10, 0.12, 0.16, 0.88), rect)
+        snapshot.append_color(rgba(0.12, 0.12, 0.12, 0.88), rect)
         snapshot.pop()
 
         snapshot.save()
@@ -4253,7 +4253,7 @@ class TopologyGraphCanvas(Gtk.Widget):
             # 4. Header banner on top of the A4 PDF page
             hdr_rect = Graphene.Rect.alloc()
             hdr_rect.init(0.0, 0.0, page_w, header_h)
-            snap.append_color(rgba(0.08, 0.10, 0.14, 0.96), hdr_rect)
+            snap.append_color(rgba(0.10, 0.10, 0.10, 0.96), hdr_rect)
 
             src_info = f"  —  {os.path.basename(self.vm.source_file)}" if self.vm.source_file else ""
             title_txt = (
@@ -5810,6 +5810,6 @@ class MiniGraphPreview(TopologyGraphCanvas):
         snapshot.restore()
         snapshot.pop()
 
-        bcol = NODE_BORDER_SELECTED if self.is_row_selected else rgba(0.24, 0.28, 0.36, 0.85)
+        bcol = NODE_BORDER_SELECTED if self.is_row_selected else rgba(0.27, 0.27, 0.27, 0.85)
         bw = 1.8 if self.is_row_selected else 1.0
         snapshot.append_border(rrect, [bw, bw, bw, bw], [bcol, bcol, bcol, bcol])

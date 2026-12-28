@@ -18,30 +18,30 @@ from .window import Topology2MainWindow
 
 APP_CSS = """
 window {
-    background-color: #10131a;
-    color: #e2e8f0;
+    background-color: #131313;
+    color: #e7e7e7;
 }
 .heading {
     font-weight: bold;
     color: #93c5fd;
 }
 .high-level-panel {
-    border: 2px solid #475569;
+    border: 2px solid #535353;
     border-radius: 6px;
-    background-color: #141821;
+    background-color: #181818;
 }
 .high-level-panel > border {
     border: none;
 }
 .sub-panel-frame, frame {
-    border: 1px solid #334155;
+    border: 1px solid #3f3f3f;
     border-radius: 4px;
 }
 frame > border {
     border: none;
 }
 paned > separator {
-    background-color: #334155;
+    background-color: #3f3f3f;
     min-width: 5px;
     min-height: 5px;
 }
@@ -49,16 +49,16 @@ paned > separator:hover {
     background-color: #60a5fa;
 }
 treeview {
-    background-color: #181c26;
-    color: #e2e8f0;
+    background-color: #1c1c1c;
+    color: #e7e7e7;
 }
 treeview:selected {
     background-color: #2563eb;
     color: #ffffff;
 }
 textview {
-    background-color: #0f1219;
-    color: #cbd5e1;
+    background-color: #121212;
+    color: #d4d4d4;
     font-size: 11px;
 }
 .obj-item-title {
@@ -73,10 +73,10 @@ textview {
 }
 .obj-item-desc {
     font-size: 10px;
-    color: #94a3b8;
+    color: #a1a1a1;
 }
 popover.zoom-info-popover > contents {
-    background-color: #111827;
+    background-color: #181818;
     border: 2px solid #3b82f6;
     border-radius: 10px;
     padding: 14px;
@@ -93,7 +93,7 @@ popover.zoom-info-popover > contents {
 }
 .zoom-info-desc {
     font-size: 13.5px;
-    color: #e2e8f0;
+    color: #e7e7e7;
 }
 .zoom-info-meta {
     font-size: 12.5px;
