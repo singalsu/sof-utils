@@ -11,6 +11,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, Gtk
 
+from .theme import apply_dark_theme
 from .model import debug_log_action, enable_debug_logging, get_debug_log_path, is_debug_enabled
 from .window import Topology2MainWindow
 
@@ -118,6 +119,7 @@ class Topology2GuiApp(Gtk.Application):
     def do_activate(self) -> None:
         display = Gdk.Display.get_default()
         if display:
+            apply_dark_theme(display)
             provider = Gtk.CssProvider()
             provider.load_from_string(APP_CSS)
             Gtk.StyleContext.add_provider_for_display(
