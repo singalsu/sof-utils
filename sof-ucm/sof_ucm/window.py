@@ -1359,8 +1359,8 @@ class SofUcmMainWindow(Gtk.ApplicationWindow):
         enum_k, switch_k = tdfb_companion_controls(self.snap.kcontrols, kctl)
 
         def read_state() -> Tuple[Optional[int], Optional[bool]]:
-            ev = read_kcontrol_value(transport, cid, enum_k.numid) if enum_k else None
-            sv = read_kcontrol_value(transport, cid, switch_k.numid) if switch_k else None
+            ev = read_kcontrol_value(transport, cid, enum_k) if enum_k else None
+            sv = read_kcontrol_value(transport, cid, switch_k) if switch_k else None
             return ev, (None if sv is None else bool(sv))
 
         def worker() -> None:
