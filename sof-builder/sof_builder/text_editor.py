@@ -10,6 +10,8 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("PangoCairo", "1.0")
 from gi.repository import Gdk, GLib, Gtk, Pango, PangoCairo
 
+from .gtk_util import scrollable_row
+
 
 # Pre-compiled regex patterns for ALSA Topology2 (.conf) syntax colorization
 RE_BRACE = re.compile(r"[\{\}\[\]]")
@@ -302,6 +304,7 @@ class TopologyTextEditor(Gtk.Box):
 
         self.status_lbl = Gtk.Label(label="✔ Synced with Diagram", xalign=1.0)
         self.status_lbl.add_css_class("monospace")
+        self.status_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         toolbar.append(self.status_lbl)
 
         self.cursor_lbl = Gtk.Label(label="Ln 1, Col 1", xalign=1.0)
@@ -316,7 +319,7 @@ class TopologyTextEditor(Gtk.Box):
         self.apply_btn.connect("clicked", lambda _b: self.commit_to_diagram())
         toolbar.append(self.apply_btn)
 
-        self.append(toolbar)
+        self.append(scrollable_row(toolbar))
 
     def _build_find_bar(self) -> None:
         self.find_revealer = Gtk.Revealer()

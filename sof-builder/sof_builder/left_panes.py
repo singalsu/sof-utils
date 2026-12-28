@@ -71,6 +71,7 @@ class LeftNavigationPanel(Gtk.Box):
 
         # Top-level Notebook: Page 0 = "Object View" (primary), Page 1 = "File View"
         self.main_notebook = Gtk.Notebook()
+        self.main_notebook.set_scrollable(True)
         self.main_notebook.set_vexpand(True)
         self.main_notebook.set_hexpand(True)
 
@@ -78,6 +79,7 @@ class LeftNavigationPanel(Gtk.Box):
         # Page 1 (Primary): Object View -> sub-notebook with "Modules" & "Pipelines"
         # ---------------------------------------------------------------------
         self.object_notebook = Gtk.Notebook()
+        self.object_notebook.set_scrollable(True)
         self.object_notebook.set_vexpand(True)
         self.object_notebook.set_hexpand(True)
 
@@ -409,6 +411,8 @@ class LeftNavigationPanel(Gtk.Box):
             hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             title_lbl = Gtk.Label(label=mname, xalign=0.0)
             title_lbl.set_hexpand(True)
+            title_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            title_lbl.set_tooltip_text(mname)
             title_lbl.add_css_class("obj-item-title")
             hdr_row.append(title_lbl)
 
@@ -476,6 +480,8 @@ class LeftNavigationPanel(Gtk.Box):
             hdr_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
             title_lbl = Gtk.Label(label=pname, xalign=0.0)
             title_lbl.set_hexpand(True)
+            title_lbl.set_ellipsize(Pango.EllipsizeMode.MIDDLE)
+            title_lbl.set_tooltip_text(pname)
             title_lbl.add_css_class("obj-item-title")
             hdr_row.append(title_lbl)
 

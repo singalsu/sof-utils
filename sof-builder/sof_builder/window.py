@@ -30,6 +30,7 @@ from .compiler import (
     parse_compile_diagnostics,
 )
 from .graph_canvas import TopologyGraphCanvas
+from .gtk_util import scrollable_row
 from .layout import _compute_node_geometry, layout_graph
 from .left_panes import LeftNavigationPanel
 from .model import (
@@ -1000,6 +1001,9 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         self.hpaned_outer.set_wide_handle(True)
         self.hpaned_outer.set_resize_start_child(False)
         self.hpaned_outer.set_resize_end_child(True)
+        # Never squeeze a pane below its minimum width: GTK4 would clip it
+        self.hpaned_outer.set_shrink_start_child(False)
+        self.hpaned_outer.set_shrink_end_child(False)
         self.hpaned_outer.set_position(
             self._saved_hpaned_outer_pos if self._saved_hpaned_outer_pos is not None else 390
         )
@@ -1009,6 +1013,9 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         self.hpaned_inner.set_wide_handle(True)
         self.hpaned_inner.set_resize_start_child(False)
         self.hpaned_inner.set_resize_end_child(True)
+        # Never squeeze a pane below its minimum width: GTK4 would clip it
+        self.hpaned_inner.set_shrink_start_child(False)
+        self.hpaned_inner.set_shrink_end_child(False)
         self.hpaned_inner.set_position(
             self._saved_hpaned_inner_pos if self._saved_hpaned_inner_pos is not None else 780
         )
@@ -1092,6 +1099,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
 
         self.wf_zoom_lbl = Gtk.Label(label="Time: 1× (12.50 ms / 600 smp)  |  Amp: 1×")
         self.wf_zoom_lbl.add_css_class("monospace")
+        self.wf_zoom_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         wf_toolbar.append(self.wf_zoom_lbl)
 
         btn_zout = Gtk.Button(label="🔍−")
@@ -1119,7 +1127,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         btn_ain.connect("clicked", lambda _b: self.waveform_widget.zoom_in_amp())
         wf_toolbar.append(btn_ain)
 
-        wf_pane_box.append(wf_toolbar)
+        wf_pane_box.append(scrollable_row(wf_toolbar))
 
         wf_body_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         wf_body_box.set_hexpand(True)
@@ -1174,6 +1182,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
 
         self.sched_zoom_lbl = Gtk.Label(label="Win: 10.00/10.0 ms (1.0×, Expanded Slices)")
         self.sched_zoom_lbl.add_css_class("monospace")
+        self.sched_zoom_lbl.set_ellipsize(Pango.EllipsizeMode.END)
         sched_toolbar.append(self.sched_zoom_lbl)
 
         btn_sched_zout = Gtk.Button(label="🔍−")
@@ -1196,7 +1205,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         btn_sched_refresh.connect("clicked", self._on_refresh_telemetry_clicked)
         sched_toolbar.append(btn_sched_refresh)
 
-        sched_pane_box.append(sched_toolbar)
+        sched_pane_box.append(scrollable_row(sched_toolbar))
 
         sched_body_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         sched_body_box.set_hexpand(True)
@@ -1222,6 +1231,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         sched_pane_box.append(sched_body_box)
 
         self.waveform_notebook = Gtk.Notebook()
+        self.waveform_notebook.set_scrollable(True)
         self.waveform_notebook.set_hexpand(True)
         self.waveform_notebook.set_vexpand(True)
         self.waveform_notebook.set_show_border(False)
@@ -1307,6 +1317,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         #    Page 1 = SOFR Telemetry (Full-height live DSP telemetry report)
         #    Page 2 = Remote Control (DSP Control, Kcontrols, Remote Shell)
         self.right_notebook = Gtk.Notebook()
+        self.right_notebook.set_scrollable(True)
         self.right_notebook.set_vexpand(True)
         self.right_notebook.set_hexpand(True)
 
@@ -1348,7 +1359,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         ctl_scroll = Gtk.ScrolledWindow()
         ctl_scroll.set_vexpand(True)
         ctl_scroll.set_hexpand(True)
-        ctl_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        ctl_scroll.set_policy(Gtk.PolicyType.AUTOMATIC, Gtk.PolicyType.AUTOMATIC)
 
         ctl_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         ctl_box.set_margin_start(6)
@@ -1415,6 +1426,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         # Section 2: Platform & Workload Simulation (SOF_NET_OP_WORKLOAD_SIM_CFG)
         wsim_hdr = Gtk.Label(label="Workload Simulation & Core Gating (OP_WORKLOAD_SIM_CFG)", xalign=0.0)
         wsim_hdr.add_css_class("heading")
+        wsim_hdr.set_wrap(True)
         ctl_box.append(wsim_hdr)
 
         wsim_row1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=4)
@@ -1631,7 +1643,7 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
             tbtn.connect("toggled", self._on_telemetry_category_pill_toggled, cat_key)
             vlog_filter_row.append(tbtn)
             self._telemetry_filter_btns[cat_key] = tbtn
-        self.telemetry_log_page_box.append(vlog_filter_row)
+        self.telemetry_log_page_box.append(scrollable_row(vlog_filter_row))
 
         # 4. Multi-Column Graphical Gtk.TreeView with Gtk.CellRendererProgress
         # Columns:
@@ -1733,9 +1745,12 @@ class Topology2MainWindow(Gtk.ApplicationWindow):
         self.telemetry_log_page_box.append(vlog_tree_scroll)
 
         # 5. Collapsible Raw Shell & Protocol Log Expander at bottom
-        self.telemetry_raw_expander = Gtk.Expander(
-            label="📜 Raw Shell & Protocol Log Output (sched-telem / mod-buffers)"
+        raw_expander_lbl = Gtk.Label(
+            label="📜 Raw Shell & Protocol Log Output (sched-telem / mod-buffers)", xalign=0.0
         )
+        raw_expander_lbl.set_ellipsize(Pango.EllipsizeMode.END)
+        self.telemetry_raw_expander = Gtk.Expander()
+        self.telemetry_raw_expander.set_label_widget(raw_expander_lbl)
         self.telemetry_raw_expander.set_expanded(False)
         vlog_scroll = Gtk.ScrolledWindow()
         vlog_scroll.set_size_request(-1, 140)
