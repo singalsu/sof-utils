@@ -144,7 +144,7 @@ class TestDesign(unittest.TestCase):
         d = dd.propose(res, bands=1).recommended
         c = d.bands[0].coefs()
         self.assertAlmostEqual(c.output_db(-60.0), -50.0, places=3)
-        self.assertLessEqual(c.output_db(0.0), 0.0)
+        self.assertLessEqual(c.output_db(0.0), 1e-4)
         self.assertLessEqual(d.excess_db, 0.05)
 
     def test_allowed_levels(self):

@@ -233,7 +233,7 @@ class Band:
     knee: float = DEFAULT_KNEE_DB
     ratio: float = DEFAULT_RATIO
     post_gain: float = 0.0
-    target_db: float = 0.0      # output at full scale input
+    target_db: float = 0.0      # highest output at its frequencies, full scale input
     attack: float = 0.003
     release: float = 0.2
     pre_delay: float = 0.006
@@ -257,6 +257,9 @@ class Design:
     f: np.ndarray = field(default_factory=lambda: np.zeros(0))
     allowed_db: np.ndarray = field(default_factory=lambda: np.zeros(0))
     output_db: np.ndarray = field(default_factory=lambda: np.zeros(0))
+    eq_loss_db: float = 0.0     # the part of boost_db that restores the EQ loss
+    eq: bool = False            # the output is through the EQ
+    input_db: np.ndarray = field(default_factory=lambda: np.zeros(0))  # highest DRC input
 
     @property
     def num_bands(self) -> int:
@@ -288,9 +291,27 @@ class DesignOptions:
     margin_db: float = DEFAULT_MARGIN_DB
     knee: float = DEFAULT_KNEE_DB
     ratio: float = DEFAULT_RATIO
-    boost_db: float = DEFAULT_BOOST_DB
+    boost_db: float = DEFAULT_BOOST_DB   # over the level without the EQ
     band_tol_db: float = DEFAULT_BAND_TOL_DB
     fs: int = FS
+    eq_loss_db: float = 0.0              # programme level loss of the EQ before the DRC
+    eq_f: Optional[Sequence[float]] = None   # EQ magnitude response
+    eq_db: Optional[Sequence[float]] = None
+
+    @property
+    def total_boost_db(self) -> float:
+        """The DRC gain under the thresholds: the boost and the EQ loss."""
+        return max(self.boost_db + self.eq_loss_db, 0.0)
+
+    def input_db(self, f: Sequence[float]) -> np.ndarray:
+        """The highest DRC input of each frequency, a full scale sine
+        through the EQ, at most 0 dBFS."""
+        f = np.asarray(f, dtype=float)
+        if self.eq_f is None or self.eq_db is None:
+            return np.zeros(f.size)
+        h = np.interp(np.log10(f), np.log10(np.asarray(self.eq_f, dtype=float)),
+                      np.asarray(self.eq_db, dtype=float))
+        return np.minimum(h, 0.0)
 
 
 def allowed_levels(res: "thd.ThdResult", margin_db: float
@@ -332,17 +353,17 @@ def check_grid(freqs: Sequence[float], levels: Sequence[float]
     return g, a
 
 
-def predict_output(bands: List[Band], mags: np.ndarray, x_db: float = 0.0) -> np.ndarray:
-    """Output level in dBFS of a sine at ``x_db`` dBFS at each frequency,
-    the magnitude sum of the band outputs."""
+def predict_output(bands: List[Band], mags: np.ndarray, x_db=0.0) -> np.ndarray:
+    """Output level in dBFS of a sine at ``x_db`` dBFS, a value or one for
+    each frequency, the magnitude sum of the band outputs."""
     with np.errstate(divide="ignore"):
         return 20 * np.log10(np.sum(band_outputs(bands, mags, x_db), axis=0))
 
 
-def band_outputs(bands: List[Band], mags: np.ndarray, x_db: float = 0.0) -> np.ndarray:
+def band_outputs(bands: List[Band], mags: np.ndarray, x_db=0.0) -> np.ndarray:
     """Output amplitude (bands x freqs) of each band for a sine at ``x_db``
-    dBFS at each frequency."""
-    x = 10 ** (x_db / 20)
+    dBFS, a value or one for each frequency."""
+    x = 10 ** (np.asarray(x_db, dtype=float) / 20)
     out = np.zeros(mags.shape)
     for i, (b, m) in enumerate(zip(bands, mags)):
         c = b.coefs()
@@ -350,47 +371,90 @@ def band_outputs(bands: List[Band], mags: np.ndarray, x_db: float = 0.0) -> np.n
     return out
 
 
-def _make_band(enabled_lower: float, target: float, opt: DesignOptions) -> Band:
-    t = solve_threshold(target, opt.knee, opt.ratio, opt.boost_db)
-    if t is None and opt.boost_db == 0:
-        return Band(False, enabled_lower, target_db=0.0, knee=opt.knee, ratio=opt.ratio)
+def solve_band(xs: np.ndarray, allowed_db: np.ndarray, knee: float, ratio: float,
+               boost_db: float) -> Optional[float]:
+    """Return the highest threshold, the least compression, whose output for
+    the band input amplitudes ``xs`` stays under ``allowed_db``, with the
+    master gain ``boost_db``. None if no compression is needed."""
+    xs = np.asarray(xs, dtype=float)
+    allowed = np.asarray(allowed_db, dtype=float)
+
+    def ok(t: float) -> bool:
+        c = band_coefs(t, knee, ratio, boost_db)
+        with np.errstate(divide="ignore"):
+            y = 20 * np.log10(xs * c.gain_array(xs))
+        return bool(np.all(y <= allowed + 1e-6))
+
+    if ok(0.0):
+        return None
+    lo, hi = -100.0, 0.0
+    if not ok(lo):
+        return lo
+    for _ in range(30):
+        mid = (lo + hi) / 2
+        if ok(mid):
+            lo = mid
+        else:
+            hi = mid
+    return lo
+
+
+def _make_band(lower: float, xs: np.ndarray, allowed_db: np.ndarray,
+               opt: DesignOptions) -> Band:
+    boost = opt.total_boost_db
+    t = solve_band(xs, allowed_db, opt.knee, opt.ratio, boost)
+    if t is None and boost == 0:
+        return Band(False, lower, target_db=0.0, knee=opt.knee, ratio=opt.ratio)
     thr = 0.0 if t is None else t
-    c = band_coefs(thr, opt.knee, opt.ratio, opt.boost_db)
-    return Band(True, enabled_lower, thr, opt.knee, opt.ratio, c.post_gain,
-                target_db=min(target, opt.boost_db))
+    c = band_coefs(thr, opt.knee, opt.ratio, boost)
+    with np.errstate(divide="ignore"):
+        top = float(np.max(20 * np.log10(xs * c.gain_array(xs)))) if xs.size else 0.0
+    return Band(True, lower, thr, opt.knee, opt.ratio, c.post_gain, target_db=top)
 
 
 def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
                  opt: DesignOptions, max_iter: int = 40) -> Design:
     """Design the band DRCs for the given crossover frequencies so that the
-    output at full scale input stays under the allowed levels ``a`` at the
-    grid frequencies ``g``."""
+    output for a full scale sine through the EQ stays under the allowed
+    levels ``a`` at the grid frequencies ``g``.
+
+    The threshold of each band is solved for its own frequencies, those
+    where it is the strongest band, and lowered where the outputs of the
+    bands add up over the allowed level."""
     xo = sorted(float(v) for v in crossovers)
     mags = band_mags(g, xo, opt.fs)
     nb = mags.shape[0]
+    x_db = opt.input_db(g)
+    x_in = 10 ** (x_db / 20)
     dom = np.argmax(mags, axis=0)
-    targets = np.zeros(nb)
+    own = []
     for b in range(nb):
         k = dom == b
         if not np.any(k):
             k = mags[b] >= 0.5
-        targets[b] = float(np.min(a[k])) if np.any(k) else float(np.min(a))
+        if not np.any(k):
+            k = np.ones(g.size, dtype=bool)
+        own.append(k)
     lowers = [0.0] + xo
+    delta = np.zeros(nb)
     bands: List[Band] = []
     y = np.zeros(g.size)
     for _ in range(max_iter):
-        bands = [_make_band(lowers[b], targets[b], opt) for b in range(nb)]
-        y = predict_output(bands, mags)
+        bands = [_make_band(lowers[b], x_in[own[b]] * mags[b][own[b]], a[own[b]] - delta[b],
+                            opt) for b in range(nb)]
+        out = band_outputs(bands, mags, x_db)
+        with np.errstate(divide="ignore"):
+            y = 20 * np.log10(np.sum(out, axis=0))
         excess = y - a
         if np.max(excess) <= 0.05:
             break
         dec = np.zeros(nb)
-        contrib = band_outputs(bands, mags)
         for i in np.nonzero(excess > 0.05)[0]:
-            b = int(np.argmax(contrib[:, i]))
+            b = int(np.argmax(out[:, i]))
             dec[b] = max(dec[b], excess[i])
-        targets = targets - dec - 0.05
-    return Design(bands, xo, opt.boost_db, g, a, y)
+        delta = delta + dec + 0.05
+    return Design(bands, xo, opt.total_boost_db, g, a, y, eq_loss_db=opt.eq_loss_db,
+                  eq=opt.eq_db is not None, input_db=x_db)
 
 
 def _segments(levels: Sequence[float], freqs: Sequence[float], nb: int) -> Optional[List[float]]:
@@ -528,8 +592,12 @@ def propose(res: "thd.ThdResult", opt: Optional[DesignOptions] = None,
 
 def describe(design: Design) -> List[str]:
     """Human readable band parameters of a design."""
+    boost = f"boost {design.boost_db:+.1f} dB"
+    if design.eq_loss_db:
+        boost += (f" ({design.boost_db - design.eq_loss_db:+.1f} dB over the level without "
+                  f"the EQ, EQ loss {design.eq_loss_db:.1f} dB)")
     lines = [f"{design.name}: mean unused range at full scale {design.unused_db:.1f} dB, "
-             f"boost {design.boost_db:+g} dB"]
+             f"{boost}"]
     if design.crossovers:
         lines.append("  crossovers " + ", ".join(f"{v:.0f} Hz" for v in design.crossovers))
     edges = [0.0] + list(design.crossovers) + [math.inf]
@@ -543,7 +611,7 @@ def describe(design: Design) -> List[str]:
             continue
         lines.append(f"  band {i + 1} ({rng}): threshold {b.threshold:.1f} dB, knee "
                      f"{b.knee:g} dB, ratio {b.ratio:g}, post gain {b.post_gain:+.1f} dB, "
-                     f"full scale output {b.target_db:+.1f} dBFS")
+                     f"highest output {b.target_db:+.1f} dBFS")
     return lines
 
 

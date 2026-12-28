@@ -203,3 +203,72 @@ class TestCli(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def write_eq(root, base, iir_gain=0.5):
+    """A flat EQ of the IIR gain and a pass-through FIR in the sof-eq tree."""
+    from sof_eq import blob as eqblob
+    from sof_eq.prep import pass_blobs
+    resp = [1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2 ** 30, 0, int(iir_gain * 2 ** 14)]
+    iir = eqblob.pack_iir_blob(2, 1, [0, 0], resp)
+    fir = pass_blobs()[1]
+    eqblob.write_bin(os.path.join(root, "ipc4", "eq_iir", f"{base}_iir.bin"), iir)
+    eqblob.write_bin(os.path.join(root, "ipc4", "eq_fir", f"{base}_fir.bin"), fir)
+
+
+class TestEq(unittest.TestCase):
+    def test_load_eq(self):
+        from sof_eq import drc_eq
+        with tempfile.TemporaryDirectory() as d:
+            write_eq(d, "speaker_acme_laptop_1")
+            paths = drc_eq.eq_blob_paths(d, "speaker_acme_laptop_1")
+            self.assertEqual(len(paths), 2)
+            self.assertEqual(drc_eq.eq_blob_paths(d, "speaker_other"), [])
+            eq = drc_eq.load_eq(paths)
+        self.assertAlmostEqual(eq.loss_db, 6.02, places=2)
+        resp = eq.response_db([100.0, 1000.0, 10000.0])
+        for v in resp:
+            self.assertAlmostEqual(v, -6.02, places=2)
+        self.assertIsNone(drc_eq.load_eq([]))
+
+    def test_design_with_eq(self):
+        import numpy as np
+        opt = dd.DesignOptions(eq_loss_db=6.0, eq_f=[20.0, 20000.0], eq_db=[-6.0, -6.0])
+        self.assertAlmostEqual(opt.total_boost_db, 16.0)
+        np.testing.assert_allclose(opt.input_db([100.0, 1000.0]), [-6.0, -6.0])
+        # An EQ boost does not raise the DRC input over full scale
+        np.testing.assert_allclose(dd.DesignOptions(eq_f=[20.0, 20000.0], eq_db=[3.0, 3.0])
+                                   .input_db([100.0]), [0.0])
+        prop = dd.propose(bass_limited(), opt, bands=2)
+        d = prop.recommended
+        self.assertTrue(d.eq)
+        self.assertAlmostEqual(d.eq_loss_db, 6.0)
+        self.assertLessEqual(d.excess_db, 0.05)
+        np.testing.assert_allclose(d.input_db, -6.0)
+        # Quiet content: +16 dB in the DRC, +10 dB over the level without the EQ
+        for b in d.bands:
+            self.assertAlmostEqual(b.coefs().output_db(-60.0), -44.0, places=3)
+        self.assertIn("EQ loss 6.0 dB", "\n".join(dd.describe(d)))
+        # The full scale output is checked with the DRC input through the EQ
+        mags = dd.band_mags(d.f, d.crossovers)
+        np.testing.assert_allclose(dd.predict_output(d.bands, mags, d.input_db), d.output_db)
+
+    def test_cli_finds_eq(self):
+        with tempfile.TemporaryDirectory() as d:
+            csv = thd.save_result(bass_limited(), d, "x")[0]
+            out_dir = os.path.join(d, "ucm")
+            write_eq(out_dir, "speaker_acme_laptop_1")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["drc", csv, "--out", out_dir, "--no-blobs"]), 0)
+            self.assertIn("programme level loss 6.0 dB", out.getvalue())
+            self.assertIn("boost +16.0 dB (+10.0 dB over the level without the EQ",
+                          out.getvalue())
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["drc", csv, "--out", out_dir, "--no-blobs",
+                                       "--no-eq"]), 0)
+            self.assertNotIn("EQ loss", out.getvalue())
+            iir = os.path.join(out_dir, "ipc4", "eq_iir", "speaker_acme_laptop_1_iir.bin")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["drc", csv, "--no-blobs", "--eq-iir", iir,
+                                       "--out", os.path.join(d, "none")]), 0)
+            self.assertIn("programme level loss 6.0 dB", out.getvalue())
