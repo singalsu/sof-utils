@@ -18,6 +18,7 @@ from .graph_canvas import UcmCanvasRenderer
 from .layout import layout_end_to_end_graph
 from .ucm_parser import load_ucm_profile
 from .ucm_serializer import generate_ucm_profile_from_graph, validate_ucm_profile
+from .theme import apply_dark_theme
 from .window import SofUcmMainWindow
 
 
@@ -81,6 +82,7 @@ class SofUcmApp(Gtk.Application):
     def do_activate(self) -> None:
         display = Gdk.Display.get_default()
         if display:
+            apply_dark_theme(display)
             provider = Gtk.CssProvider()
             provider.load_from_string(APP_CSS)
             Gtk.StyleContext.add_provider_for_display(
