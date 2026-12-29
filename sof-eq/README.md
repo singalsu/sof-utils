@@ -36,11 +36,15 @@ same as with the Octave tools.
 - **Microphone calibration** files (`--cal`) with `<Hz> <dB>` lines, covering at least
   100 Hz - 12 kHz.
 - **EQ design**: a fixed 2nd order high-pass at 80 Hz (`--highpass HZ`,
-  GUI: High-pass) and three IIR biquads
+  GUI: High-pass) and three IIR biquads (`--n-bq N`, GUI: Fitted IIR
+  biquads, 0 for the high-pass only)
   fitted with the Levy equation error method and Steiglitz-McBride
   iterations on a frequency warped axis, then a 63 tap minimum phase FIR
+  (`--fir-length N`, GUI: FIR length, 0 for a pass-through FIR)
   for the 400 Hz - 7 kHz residual (linear phase if the minimum phase design
-  deviates more from the target). The target is band limited with the
+  deviates more from the target). The high-pass only design without the
+  FIR, e.g. to check the level setting, is a flat gain above the
+  high-pass. The target is band limited with the
   same high-pass and a low-pass at 10 kHz. Boosts are limited to 12 dB
   over the mid band level and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.

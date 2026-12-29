@@ -52,7 +52,7 @@ class Measurement:
 class FirOptions:
     """FIR options of the design, defaults as in sof_ucm2_eq_generate.m."""
 
-    length: int = 63
+    length: int = 63            # 0 for a pass-through FIR
     fmin: float = 400.0
     fmax: float = 7000.0
     beta: float = 10.0
@@ -176,8 +176,8 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     if opt.f_correct_hi is not None:
         fir_opt.fmax = min(fir_opt.fmax, opt.f_correct_hi)
     # A correction range outside the FIR band leaves the FIR nothing to
-    # correct, it is then a pass-through
-    fir_off = fir_opt.fmin >= fir_opt.fmax
+    # correct, it is then a pass-through, as with the FIR length 0
+    fir_off = fir_opt.fmin >= fir_opt.fmax or fir_opt.length == 0
     x_psn = program_noise(48e3, 60.0, 2.0, 1)
     eq0 = base_design(meas, fir_opt, opt.highpass)
     eq0.peq = opt.fixed_rows()
@@ -196,7 +196,8 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     eq.err_max_db = info.d_max
     eq.fit_target_db = info.d_s
     if verbose and fir_off:
-        print("FIR: pass-through, the correction range is outside the FIR band")
+        print("FIR: pass-through, " + ("the FIR length is 0" if fir_opt.length == 0
+                                       else "the correction range is outside the FIR band"))
     elif verbose:
         print(f"FIR: length={eq.fir_length} taps, mid band [{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz")
     return compute(eq, verbose=verbose, x_psn=x_psn)

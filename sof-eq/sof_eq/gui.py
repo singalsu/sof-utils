@@ -81,6 +81,7 @@ textview {
 }
 """
 
+MIN_FIR_LENGTH = 15        # the shortest FIR of the design, 0 is no FIR
 REC_FORMATS = ["S16_LE", "S32_LE", "S24_LE", "S24_3LE"]
 PLOT_TABS = [("measurement", "Measurement"), ("measured", "Design input"), ("target_vs_achieved", "Target vs. achieved"),
              ("equalized", "Equalized"), ("difference", "Difference")]
@@ -324,7 +325,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         f = FirOptions()
         grid.attach(_heading("Design"), 0, r, 2, 1)
         r += 1
-        self.nbq_spin = _spin(1, 7, 1, d.n_bq)
+        self.nbq_spin = _spin(0, 7, 1, d.n_bq)
+        self.nbq_spin.set_tooltip_text("Biquads fitted to the EQ target after the fixed "
+                                       "high-pass, 0 for the high-pass only")
         r = self._grid_row(grid, r, "Fitted IIR biquads", self.nbq_spin)
         self.hp_spin = _spin(20, 1000, 10, d.highpass)
         self.hp_spin.set_tooltip_text("Fixed 2nd order high-pass of the IIR EQ, also the "
@@ -344,7 +347,11 @@ class SofEqWindow(Gtk.ApplicationWindow):
                                             "factor of 2, a worst case, so 0 dB rarely clips "
                                             "real content.")
         r = self._grid_row(grid, r, "Headroom (dB)", self.headroom_spin)
-        self.firlen_spin = _spin(15, 255, 2, f.length)
+        self.firlen_spin = _spin(0, 255, 2, f.length)
+        self.firlen_spin.set_tooltip_text(f"FIR taps, odd, {MIN_FIR_LENGTH} or more, 0 for no "
+                                          "FIR correction, the FIR is then a pass-through")
+        self._firlen_prev = f.length
+        self.firlen_spin.connect("value-changed", self._on_firlen_changed)
         r = self._grid_row(grid, r, "FIR length", self.firlen_spin)
         self.firmin_spin = _spin(100, 2000, 10, f.fmin)
         r = self._grid_row(grid, r, "FIR band from (Hz)", self.firmin_spin)
@@ -861,9 +868,18 @@ class SofEqWindow(Gtk.ApplicationWindow):
                             f_correct_lo=lo if lo > 20 else None,
                             f_correct_hi=hi if hi < 20000 else None)
         length = self.firlen_spin.get_value_as_int()
-        fir = FirOptions(length=length + (1 - length % 2), fmin=self.firmin_spin.get_value(),
-                         fmax=self.firmax_spin.get_value())
+        fir = FirOptions(length=length + (1 - length % 2) if length else 0,
+                         fmin=self.firmin_spin.get_value(), fmax=self.firmax_spin.get_value())
         return opt, fir, self.headroom_spin.get_value()
+
+    def _on_firlen_changed(self, spin: Gtk.SpinButton) -> None:
+        """Step between 0, no FIR, and the shortest FIR, the lengths between
+        are not designed."""
+        v = spin.get_value_as_int()
+        if 0 < v < MIN_FIR_LENGTH:
+            v = 0 if self._firlen_prev >= MIN_FIR_LENGTH else MIN_FIR_LENGTH
+            spin.set_value(v)
+        self._firlen_prev = v
 
     def on_design(self) -> None:
         """Design the EQ from the checked measurements."""
@@ -901,17 +917,23 @@ class SofEqWindow(Gtk.ApplicationWindow):
         lines = ["Measurements:"] + [f"  {os.path.basename(f)}" for f in files]
         lines.append("")
         fixed = " + ".join(f"{peq_name(row[0])} {row[1]:g} Hz" for row in eq.peq)
-        lines.append(f"IIR: {fixed} + fitted biquads, poles:" if fixed
-                     else "IIR: fitted biquads, poles:")
         p = eq.iir_extra_zpk[1]
+        if not len(p):
+            lines.append(f"IIR: {fixed or 'gain'} only, no fitted biquads")
+        else:
+            lines.append(f"IIR: {fixed} + fitted biquads, poles:" if fixed
+                         else "IIR: fitted biquads, poles:")
         for pp in p[np.imag(p) >= 0]:
             lines.append(f"  f = {abs(np.angle(pp)) * eq.fs / (2 * np.pi):7.1f} Hz  "
                          f"r = {abs(pp):.4f}")
         lines.append("")
         kind = "minimum" if eq.fir_minph_used else "linear"
-        lines.append(f"FIR: {eq.fir_length} taps, {kind} phase, band "
-                     f"[{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz")
-        if eq.fir_deviation:
+        if not eq.enable_fir:
+            lines.append("FIR: pass-through")
+        else:
+            lines.append(f"FIR: {eq.fir_length} taps, {kind} phase, band "
+                         f"[{eq.fmin_fir:g}, {eq.fmax_fir:g}] Hz")
+        if eq.enable_fir and eq.fir_deviation:
             lines.append("  deviation min/lin phase: {:.2f} / {:.2f} dB RMS".format(
                 eq.fir_deviation[0], eq.fir_deviation[2]))
         lines.append(f"Blobs: IIR {len(res.iir_blob)} bytes, FIR {len(res.fir_blob)} bytes")
