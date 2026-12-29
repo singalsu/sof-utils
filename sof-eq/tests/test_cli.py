@@ -128,5 +128,41 @@ class TestCli(unittest.TestCase):
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
 
 
+    def test_design_tarball_command(self):
+        import tarfile
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as root:
+            # The product config installed on this machine, with the EQ of
+            # another endpoint, is merged into the tarball
+            conf = os.path.join(root, "product_configs", "ACME", "LAPTOP-1.conf")
+            os.makedirs(os.path.dirname(conf))
+            with open(conf, "w", encoding="utf-8") as fh:
+                fh.write("# sof-eq headphone EQ begin\n"
+                         'Define.PostMixerAnalogPlaybackHeadphoneIirBlob "hp.bin"\n'
+                         "# sof-eq headphone EQ end\n")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                           "--tarball", "--blob-root", root, "--plots",
+                           os.path.join(d, "plots"),
+                           os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertIn(rc, (0, 1))
+            self.assertEqual(sorted(os.listdir(d)),
+                             ["plots", "sof-ctl", "speaker_acme_laptop_1_ucm2.tar.gz"])
+            self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
+            self.assertIn(f"Merging with {conf}", out.getvalue())
+            self.assertIn("sudo tar -xzf", out.getvalue())
+            with tarfile.open(os.path.join(d, "speaker_acme_laptop_1_ucm2.tar.gz")) as tar:
+                text = tar.extractfile("product_configs/ACME/LAPTOP-1.conf").read().decode()
+                self.assertIn("ipc4/eq_iir/speaker_acme_laptop_1_iir.bin", tar.getnames())
+        self.assertIn("HeadphoneIirBlob", text)
+        self.assertIn("SpeakerIirBlob", text)
+        # A bad vendor stops before the design and writes nothing
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stderr(io.StringIO()):
+            rc = main(["design", "--vendor", "../x", "--product", "LAPTOP-1", "--out", d,
+                       "--tarball", os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertEqual(rc, 1)
+            self.assertEqual(os.listdir(d), [])
+
+
 if __name__ == "__main__":
     unittest.main()

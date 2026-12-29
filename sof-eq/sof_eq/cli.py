@@ -47,6 +47,10 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                    help="no EQ correction below HZ, the target is held at its level there")
     p.add_argument("--correct-up-to", type=float, metavar="HZ",
                    help="no EQ correction above HZ, the target is held at its level there")
+    p.add_argument("--tarball", action="store_true",
+                   help="write into --out a tar.gz of the blobs and the product config to "
+                        "extract into --blob-root, merged with the product config installed "
+                        "on the device, instead of a UCM2 tree")
     p.add_argument("--blob-root", default="/usr/share/alsa/ucm2/blobs/sof",
                    help="blob directory used in the UCM product configuration")
 
@@ -69,6 +73,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--product", required=True, help="DMI product_name, e.g. LAPTOP-1")
     p.add_argument("meas", nargs="+", help="[freq, resp...] measurement text files")
     _add_design_args(p)
+    p.add_argument("--ssh", metavar="USER@HOST", help="the device whose installed product "
+                   "config is merged into the --tarball (default: this machine)")
     p.add_argument("--plots", metavar="DIR", help="write PNG plots of the design into DIR")
 
     p = sub.add_parser("run", help="measure and design the EQ for the device")
@@ -166,6 +172,8 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
         return 2
     opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
+    if args.tarball:
+        return _design_tarball(args, meas, plot_dir, opt)
     res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,
                    blob_root=args.blob_root, headroom_db=args.headroom)
     if plot_dir:
@@ -175,6 +183,30 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
             _plot(spec, os.path.join(plot_dir, f"eq-{res.base}-{stem}.png"))
     print()
     for line in install_hint(args.out, args.blob_root, args.vendor, args.product, args.endpoint):
+        print(line)
+    return 0 if res.clip.margin_db >= 0 else 1
+
+
+def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
+                    opt: LevySmOptions) -> int:
+    """Design the EQ and export it as a UCM2 tarball, as Export UCM of the
+    user interface."""
+    from .generate import clip_summary, design_blobs, export_ucm_tarball, load_measurement
+    from .target import Target
+    from .ucm_conf import tarball_install_hint, validate_dmi_field, validate_endpoint
+
+    # Check the names before the design, they become paths of the tarball
+    validate_dmi_field("sys_vendor", args.vendor)
+    validate_dmi_field("product_name", args.product)
+    validate_endpoint(args.endpoint)
+    res = design_blobs(load_measurement(meas), opt, headroom_db=args.headroom)
+    files = export_ucm_tarball(res, args.vendor, args.product, args.endpoint, args.out,
+                               Target(args.ssh), blob_root=args.blob_root, plot_dir=plot_dir)
+    for fn in files:
+        print(f"Wrote {fn}")
+    print(clip_summary(res.clip))
+    print()
+    for line in tarball_install_hint(files[0], args.blob_root):
         print(line)
     return 0 if res.clip.margin_db >= 0 else 1
 

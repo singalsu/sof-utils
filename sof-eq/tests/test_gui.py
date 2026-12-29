@@ -81,8 +81,7 @@ class TestGui(unittest.TestCase):
                      '# sof-eq headphone EQ end\n')
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(Target, "read_file_if_exists", return_value=installed) as rf:
-            self.win._export_to(d, "ACME", "LAPTOP-1", "speaker",
-                                "speaker_acme_laptop_1")
+            self.win._export_to(d, "ACME", "LAPTOP-1", "speaker")
             self.assertTrue(self._wait(lambda: not self.win.busy))
             self.assertTrue(rf.call_args[0][0].endswith("/product_configs/ACME/LAPTOP-1.conf"))
             # Only the tarball, the sof-ctl blobs and the plots, no UCM2 tree
@@ -105,7 +104,7 @@ class TestGui(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, \
                 mock.patch.object(Target, "read_file_if_exists",
                                   side_effect=TargetError("ssh: connect failed")):
-            self.win._export_to(d, "ACME", "LAPTOP-1", "speaker", "speaker_acme_laptop_1")
+            self.win._export_to(d, "ACME", "LAPTOP-1", "speaker")
             self.assertTrue(self._wait(lambda: not self.win.busy))
             self.assertEqual(os.listdir(d), [])
         # A changed design option is not exported with the old design
