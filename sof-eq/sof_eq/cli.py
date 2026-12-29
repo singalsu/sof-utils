@@ -39,6 +39,10 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--n-bq", type=int, default=3,
                    help="number of fitted IIR biquads, plus the HP2, 0 for the HP2 only "
                         "(default: 3)")
+    p.add_argument("--crest", type=float, default=3.0, metavar="X",
+                   help="crest factor (peak / RMS) of the programme signal that sets the EQ "
+                        "level, 2 as in the SOF Octave tool is a strict worst case "
+                        "(default: 3)")
     p.add_argument("--fir-length", type=int, default=63, metavar="N",
                    help="FIR taps, odd and at least 15, 0 for a pass-through FIR "
                         "(default: 63)")
@@ -186,7 +190,8 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if args.tarball:
         return _design_tarball(args, meas, plot_dir, opt, fir)
     res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,
-                   blob_root=args.blob_root, headroom_db=args.headroom, fir_opt=fir)
+                   blob_root=args.blob_root, headroom_db=args.headroom, fir_opt=fir,
+                   crest=args.crest)
     if plot_dir:
         from .plot import design_specs
         os.makedirs(plot_dir, exist_ok=True)
@@ -211,7 +216,8 @@ def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
     validate_dmi_field("sys_vendor", args.vendor)
     validate_dmi_field("product_name", args.product)
     validate_endpoint(args.endpoint)
-    res = design_blobs(load_measurement(meas), opt, fir, headroom_db=args.headroom)
+    res = design_blobs(load_measurement(meas), opt, fir, headroom_db=args.headroom,
+                       crest=args.crest)
     files = export_ucm_tarball(res, args.vendor, args.product, args.endpoint, args.out,
                                Target(args.ssh), blob_root=args.blob_root, plot_dir=plot_dir)
     for fn in files:

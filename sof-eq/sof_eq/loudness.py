@@ -3,9 +3,9 @@
 
 The programme level change of the EQ, the RMS change of the IEC 60268-1
 simulated programme signal, is nearly the same for every EQ: the EQ is
-scaled so that the crest factor 2 programme signal does not clip, and any
-filtering, already the fixed high-pass, raises its crest factor to about
-12 dB. It is the electrical level change and tells the headroom, not what
+scaled so that the crest factor limited programme signal does not clip,
+and any filtering, already the fixed high-pass, raises its crest factor to
+about 12 dB. It is the electrical level change and tells the headroom, not what
 is heard. A small speaker does not play the bass that an EQ boosts, so
 the heard loudness change is that of the EQ and the speaker response
 together: the programme spectrum through the measured speaker response,

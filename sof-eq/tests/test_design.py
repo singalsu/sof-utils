@@ -52,8 +52,10 @@ class TestGenerate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
+        # The crest factor 2 of the SOF Octave tool, for the comparison
+        # with its reference design
         cls.res = generate.generate("ACME", "LAPTOP-1", "speaker", MEAS,
-                                    out_root=cls.tmp.name, verbose=False)
+                                    out_root=cls.tmp.name, verbose=False, crest=2.0)
 
     @classmethod
     def tearDownClass(cls):
@@ -116,6 +118,23 @@ class TestGenerate(unittest.TestCase):
             self.assertEqual(os.listdir(out), [])
         hint = "\n".join(ucm_conf.tarball_install_hint("/x/a b.tar.gz", "/ucm/blobs/sof"))
         self.assertIn("sudo tar -xzf '/x/a b.tar.gz' -C /ucm/blobs/sof", hint)
+
+    def test_crest_factor_sets_the_level(self):
+        # A high-pass only EQ: the clipped programme signal peaks rise
+        # through the high-pass, the less, the higher the crest factor
+        meas = generate.load_measurement(MEAS, verbose=False)
+        opt = generate.LevySmOptions(n_bq=0)
+        fir = generate.FirOptions(length=0)
+        g = {c: generate.design_blobs(meas, opt, fir, verbose=False, headroom_db=0,
+                                      crest=c).gain_1k_db for c in (2.0, 3.0, 4.0)}
+        self.assertAlmostEqual(g[2.0], -5.3, delta=0.5)
+        self.assertAlmostEqual(g[3.0], -2.9, delta=0.5)
+        self.assertAlmostEqual(g[4.0], -0.9, delta=0.5)
+        res = generate.design_blobs(meas, opt, fir, verbose=False, crest=3.0)
+        self.assertEqual(res.eq.norm_program_noise_crest, 3.0)
+        self.assertIn("crest factor 3", res.clip.report())
+        with self.assertRaises(ValueError):
+            generate.design_eq(meas, opt, verbose=False, crest=1.0)
 
     def test_files_written(self):
         for fn in self.res.files:

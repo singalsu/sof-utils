@@ -161,7 +161,8 @@ class TestGui(unittest.TestCase):
         hp = self.win.hp_spin.get_value()
         self.assertIn("Programme noise", text)
         self.assertIn(f"IIR: HP2 {hp:g} Hz + fitted biquads", text)
-        self.assertRegex(text, r"Input RMS +-6.0 dBFS")
+        self.assertRegex(text, r"Crest factor +3.0\n")
+        self.assertRegex(text, r"Input RMS +-9.5 dBFS")
         self.assertRegex(text, r"Headroom target +0.0 dB")
         self.assertRegex(text, r"Loudness change +-\d+\.\d dB")
         self.assertRegex(text, r"EQ gain at 1 kHz +-\d+\.\d dB")
@@ -214,8 +215,9 @@ class TestGui(unittest.TestCase):
         self.assertFalse(self.win.export_btn.get_sensitive())
 
     def test_design_options(self):
-        opt, fir, headroom = self.win._design_options()
+        opt, fir, headroom, crest = self.win._design_options()
         self.assertEqual(headroom, 0)
+        self.assertEqual(crest, 3.0)
         self.assertEqual(opt.highpass, 80)
         self.assertIsNone(opt.f_correct_lo)
         self.assertIsNone(opt.f_correct_hi)
@@ -223,9 +225,10 @@ class TestGui(unittest.TestCase):
         self.win.corr_lo_spin.set_value(300)
         self.win.corr_hi_spin.set_value(6000)
         self.win.headroom_spin.set_value(1.5)
-        opt, fir, headroom = self.win._design_options()
+        self.win.crest_spin.set_value(2.0)
+        opt, fir, headroom, crest = self.win._design_options()
         self.assertEqual((opt.highpass, opt.f_correct_lo, opt.f_correct_hi), (120, 300, 6000))
-        self.assertEqual(headroom, 1.5)
+        self.assertEqual((headroom, crest), (1.5, 2.0))
 
     def test_mic_selection_probes_channels(self):
         from sof_eq import devices

@@ -137,6 +137,7 @@ class TestCli(unittest.TestCase):
                            os.path.join(DATA, "mls_synthetic_speaker.txt")])
             self.assertIn(rc, (0, 1))
             self.assertIn("FIR: pass-through, the FIR length is 0", out.getvalue())
+            self.assertIn("crest factor 3,", out.getvalue())
             self.assertIn("loudness change", out.getvalue())
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
