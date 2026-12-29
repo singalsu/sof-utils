@@ -164,6 +164,15 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                         "the programme level loss")
     p.add_argument("--no-eq", action="store_true",
                    help="design without the EQ, the boost is then over the DRC input level")
+    p.add_argument("--input", choices=dd.INPUT_MODELS, default=dd.DEFAULT_INPUT,
+                   help="DRC input of the design: the programme signal through the EQ at "
+                        "full scale, or a full scale sine at each frequency, the strict worst "
+                        f"case (default: {dd.DEFAULT_INPUT})")
+    p.add_argument("--max-reduction", type=float, default=dd.DEFAULT_MAX_REDUCTION_DB,
+                   metavar="DB",
+                   help="the most gain reduction of a band at full scale, the boost is lowered "
+                        "to keep it, heavy compression pumps audibly, 0 for no limit "
+                        f"(default: {dd.DEFAULT_MAX_REDUCTION_DB:g})")
     p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
                    help="recommend the fewest bands whose mean unused output range is within "
                         f"DB of the best (default: {dd.DEFAULT_BAND_TOL_DB:g})")
@@ -668,7 +677,8 @@ def cmd_drc(args) -> int:
     meas_id = args.meas_id or _thd_id(args.meas)
     opt = dd.DesignOptions(margin_db=args.margin, knee=args.knee, ratio=args.ratio,
                            boost_db=args.boost, band_tol_db=args.band_tol,
-                           notch=not args.no_notch, ignore_db=args.ignore_db)
+                           notch=not args.no_notch, ignore_db=args.ignore_db,
+                           input_model=args.input, max_reduction_db=args.max_reduction)
     if args.ratio < 1 or args.knee < 0 or args.margin < 0 or args.boost < 0:
         print("The ratio must be at least 1 and the knee, margin and boost not negative",
               file=sys.stderr)

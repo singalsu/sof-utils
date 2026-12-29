@@ -641,7 +641,18 @@ class TestGui(unittest.TestCase):
             text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
             self.assertIn("EQ: none", text)
             self.assertIn("Distortion limits", text)
+            self.assertIn("input: the programme signal", text)
             self.assertTrue(w.export_btn.get_sensitive())
+            # The strict full scale sine input model
+            w.drc_input_dd.set_selected(1)
+            w.drc_maxred_spin.set_value(0)
+            w.on_propose()
+            self.assertTrue(self._wait(lambda: not w.busy and w.drc_prop is not None
+                                       and w.drc_prop.designs[0].input_model == "sine"))
+            buf = w.drc_summary_view.get_buffer()
+            self.assertIn("input: a full scale sine",
+                          buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+            w.drc_input_dd.set_selected(0)
             # Loading the written measurement proposes again
             path = w.thd_entry.get_text()
             w.drc_prop = None

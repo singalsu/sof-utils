@@ -177,7 +177,7 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
 
 - **DRC proposal** (`sof-eq drc thd-<id>.csv`, also printed after `thd`):
   designs a single band SOF DRC and multiband DRCs with 2, 3 and 4 bands
-  whose output for a full scale sine stays under the distortion limits less
+  whose output for full scale input stays under the distortion limits less
   a margin (`--margin`, 1 dB). The static curve, the knee and the automatic
   make-up gain are computed as in the SOF Octave tool `sof_drc_gen_coefs.m`
   and the crossover bands are the LR4 filters of the firmware, the band
@@ -201,6 +201,24 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   all bands. `--plots DIR` writes plots of the full scale output of each
   design, the crossover bands and the static curves of the recommended
   design.
+
+- **DRC input model**: by default (`--input programme`) the full scale
+  input is the programme signal, the IEC programme noise of the EQ design
+  (crest factor 3) through the EQ with its peak at 0 dBFS. The DRC
+  detector level of each band is the 99.9 percentile peak of that signal
+  through the crossover band, and the output at each frequency is the 1/3
+  octave band peak of the signal through the band filter and the band
+  gain. The thresholds are solved so that this output stays under the
+  limits, and the band peaks together do not exceed full scale.
+  `--input sine` is the strict model of a full scale sine at every
+  frequency, the band detector at the full scale of each frequency, which
+  needs much more compression: music never has full scale at every
+  frequency at once, and a DRC designed for that is quiet and pumps
+  audibly. The gain reduction at full scale input is limited to 18 dB
+  (`--max-reduction`, 0 for no limit), as in the default SOF UCM DRC:
+  where the limits and the boost need more, the boost is lowered by the
+  excess and the summary tells how much. The user interface has the same
+  options as Design input and Max reduction.
 
 - **Frequency range and notches**: the response of the speaker and the
   microphone at each frequency comes from the `thd` measurement, the
@@ -231,8 +249,8 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   that boosts bass the speaker does not play. `--boost` is then the
   gain of quiet content over its level without the EQ and the DRC, e.g.
   +10 dB with a 7 dB EQ loss is a DRC gain of 17 dB. The full scale check
-  uses the highest DRC input of each frequency, a full scale sine through
-  the EQ, so a band needs less compression where the EQ cuts. The output
+  uses the DRC input through the EQ, the programme signal or a full scale
+  sine, so a band needs less compression where the EQ cuts. The output
   plot shows that DRC input. The proposal after `thd` uses the EQ found in
   `ucm2_blobs_sof` of the current directory.
 
@@ -299,6 +317,7 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
 # Propose the DRC or multiband DRC settings from a distortion measurement:
 ./sof-eq drc sof_eq_data/thd-<id>.csv --plots sof_eq_data
 ./sof-eq drc sof_eq_data/thd-<id>.csv --bands 3 --boost 6
+./sof-eq drc sof_eq_data/thd-<id>.csv --input sine --max-reduction 0
 
 # Listen to the proposal on the device, then export the blobs as a
 # tarball next to the EQ tarball of the same --out folder:

@@ -26,6 +26,7 @@ DRC_PLOT_TABS = [("map", "Heat map"), ("distortion", "Distortion"), ("limit", "L
                  ("output", "DRC output"), ("bands", "Crossover bands"),
                  ("curves", "Static curves")]
 BAND_CHOICES = ["Recommend", "1 (DRC)", "2", "3", "4"]
+INPUT_CHOICES = ["Programme signal", "Full scale sine"]    # dd.INPUT_MODELS
 
 
 class DrcPage:
@@ -111,6 +112,17 @@ class DrcPage:
         self.drc_ignore_spin.set_tooltip_text("Ignore the lowest and highest frequencies whose "
                                               "response is this much under 1 kHz, 0 keeps all")
         r = self._grid_row(grid, r, "Ignore under (dB)", self.drc_ignore_spin)
+        self.drc_input_dd = Gtk.DropDown.new_from_strings(INPUT_CHOICES)
+        self.drc_input_dd.set_tooltip_text("The DRC input of the design: the programme signal "
+                                           "through the EQ at full scale, or a full scale sine "
+                                           "at each frequency, the strict worst case that "
+                                           "limits a single band DRC by its worst frequency")
+        r = self._grid_row(grid, r, "Design input", self.drc_input_dd)
+        self.drc_maxred_spin = _spin(0, 40, 1, o.max_reduction_db, digits=0)
+        self.drc_maxred_spin.set_tooltip_text("The most gain reduction of a band at full scale, "
+                                              "the boost is lowered to keep it. Heavy "
+                                              "compression pumps audibly. 0 for no limit")
+        r = self._grid_row(grid, r, "Max reduction (dB)", self.drc_maxred_spin)
         self.drc_notch_check = Gtk.CheckButton(label="Notch narrow dips (multiband)",
                                                active=o.notch)
         grid.attach(self.drc_notch_check, 0, r, 2, 1)
@@ -362,7 +374,9 @@ class DrcPage:
                 self.drc_notch_check.get_active(), self.drc_eq_check.get_active(),
                 self.drc_eq_iir_entry.get_text().strip(),
                 self.drc_eq_fir_entry.get_text().strip(),
-                id(self.design) if self.design is not None else None)
+                id(self.design) if self.design is not None else None,
+                dd.INPUT_MODELS[self.drc_input_dd.get_selected()],
+                self.drc_maxred_spin.get_value())
 
     def _find_drc_eq(self, opts) -> Optional[drc_eq.EqInfo]:
         """The EQ in front of the DRC: the blob files, else the EQ page
@@ -395,7 +409,8 @@ class DrcPage:
             self.log(f"Cannot read the EQ blobs: {e}")
             return
         opt = dd.DesignOptions(margin_db=margin, knee=knee, ratio=ratio, boost_db=boost,
-                               notch=notch, ignore_db=ignore)
+                               notch=notch, ignore_db=ignore, input_model=opts[11],
+                               max_reduction_db=opts[12])
         if eq is not None:
             drc_eq.use_eq(opt, eq)
 

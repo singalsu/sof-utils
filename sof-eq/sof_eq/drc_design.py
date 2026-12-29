@@ -24,6 +24,7 @@ met also near the crossover frequencies.
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Sequence, Tuple
@@ -48,6 +49,15 @@ NOTCH_MAX_DB = 12.0
 NOTCH_Q = 4.0
 MAX_NOTCHES = 2             # the multiband DRC de-emphasis filter has two biquads
 RELEASE_ZONE = (0.09, 0.16, 0.42, 0.98)
+# The DRC input of the design: "programme", the IEC 60268-1 programme
+# signal through the EQ peaking at full scale, or "sine", a full scale
+# sine at each frequency through the EQ, the strict worst case
+INPUT_MODELS = ("programme", "sine")
+DEFAULT_INPUT = "programme"
+DEFAULT_MAX_REDUCTION_DB = 18.0  # the boost is lowered to keep the gain reduction under it
+PROG_T_S = 4.0              # programme signal length of the input model
+PROG_CREST = 3.0            # its crest factor, as the EQ level setting
+PEAK_PERCENTILE = 99.9      # the peak of a band of the programme signal
 
 
 # --- SOF DRC static curve, as sof_drc_gen_coefs.m ---------------------------
@@ -173,13 +183,12 @@ def solve_threshold(target_db: float, knee: float, ratio: float, boost_db: float
     lo, hi = -100.0, x_db
     if out(lo) > target_db:
         return lo
-    for _ in range(50):
-        mid = (lo + hi) / 2
-        if out(mid) > target_db:
-            hi = mid
-        else:
-            lo = mid
-    return lo
+    from scipy.optimize import brentq
+    t = brentq(lambda v: out(v) - target_db, lo, hi, xtol=1e-6)
+    # The side that meets the target, as a bisection would return
+    while out(t) > target_db + 1e-9:
+        t -= 1e-6
+    return t
 
 
 # --- Crossover bands, as sof_crossover_gen_coefs.m --------------------------
@@ -319,6 +328,14 @@ class Design:
     eq: bool = False            # the output is through the EQ
     input_db: np.ndarray = field(default_factory=lambda: np.zeros(0))  # highest DRC input
     notches: List["Notch"] = field(default_factory=list)  # in the de-emphasis filter
+    reductions_db: List[float] = field(default_factory=list)  # band gain reduction, full scale
+    input_model: str = DEFAULT_INPUT
+    boost_wanted_db: float = math.nan     # the boost before the gain reduction limit
+
+    @property
+    def max_reduction_db(self) -> float:
+        """The largest gain reduction of a band at full scale input."""
+        return max(self.reductions_db) if self.reductions_db else 0.0
 
     @property
     def num_bands(self) -> int:
@@ -358,6 +375,23 @@ class DesignOptions:
     eq_db: Optional[Sequence[float]] = None
     notch: bool = True                   # notches for narrow dips in multiband designs
     ignore_db: float = DEFAULT_IGNORE_DB     # 0 keeps all frequencies
+    input_model: str = DEFAULT_INPUT
+    max_reduction_db: float = DEFAULT_MAX_REDUCTION_DB   # 0 for no limit
+    _programme: Optional["ProgrammeInput"] = field(default=None, repr=False, compare=False)
+
+    def programme(self) -> "ProgrammeInput":
+        """The programme signal DRC input of the EQ, made once for each EQ
+        response, the designs and their searches share it."""
+        if self._programme is None:
+            key = (self.fs,
+                   None if self.eq_f is None else np.asarray(self.eq_f, dtype=float).tobytes(),
+                   None if self.eq_db is None else np.asarray(self.eq_db, dtype=float).tobytes())
+            if key not in _PROGRAMME_CACHE:
+                if len(_PROGRAMME_CACHE) >= 8:
+                    _PROGRAMME_CACHE.pop(next(iter(_PROGRAMME_CACHE)))
+                _PROGRAMME_CACHE[key] = ProgrammeInput(self)
+            self._programme = _PROGRAMME_CACHE[key]
+        return self._programme
 
     @property
     def total_boost_db(self) -> float:
@@ -373,6 +407,82 @@ class DesignOptions:
             h = np.interp(np.log10(f), np.log10(np.asarray(self.eq_f, dtype=float)),
                           np.asarray(self.eq_db, dtype=float))
         return np.minimum(h, 0.0)
+
+
+_PROGRAMME_CACHE: Dict[Tuple, "ProgrammeInput"] = {}
+
+
+class ProgrammeInput:
+    """The DRC input of the programme input model: the IEC 60268-1
+    programme signal through the EQ magnitude response, scaled to a full
+    scale peak, as the EQ level setting makes it.
+
+    A band DRC sees the signal through its crossover band and applies one
+    gain to it, set by the peak of that band signal. The output at a
+    frequency is the 1/3 octave band of the signal there, a narrow band
+    signal whose peaks drive the speaker as a sine of the same peak, times
+    the gains of the bands. The peaks are the PEAK_PERCENTILE percentile
+    of the absolute value, rare single peaks are left out."""
+
+    def __init__(self, opt: "DesignOptions") -> None:
+        from scipy import signal as sps
+        from .program_noise import program_noise
+
+        self.fs = opt.fs
+        x = np.array(program_noise(float(opt.fs), PROG_T_S, PROG_CREST, 3))
+        if opt.eq_f is not None and opt.eq_db is not None:
+            f = np.fft.rfftfreq(x.size, 1 / opt.fs)
+            h_db = np.interp(np.log10(np.maximum(f, 1.0)),
+                             np.log10(np.asarray(opt.eq_f, dtype=float)),
+                             np.asarray(opt.eq_db, dtype=float))
+            x = np.fft.irfft(np.fft.rfft(x) * 10 ** (h_db / 20), x.size)
+        self.x = x / np.max(np.abs(x))
+        self._sps = sps
+        self._band_peak: Dict[float, float] = {}
+        self._detector: Dict[Tuple, float] = {}
+
+    def _peak_db(self, y: np.ndarray) -> float:
+        return float(20 * np.log10(np.percentile(np.abs(y), PEAK_PERCENTILE) + 1e-12))
+
+    def band_peak_db(self, f: Sequence[float]) -> np.ndarray:
+        """Peak level in dBFS of the 1/3 octave band of the input at each
+        frequency, interpolated from the 1/12 octave grid."""
+        f = np.asarray(f, dtype=float)
+        grid = 20.0 * GRID_STEP ** np.arange(int(math.log(1000.0) / math.log(GRID_STEP)) + 1)
+        grid = grid[grid < 0.45 * self.fs]
+        need = [g for g in grid if g not in self._band_peak
+                and g >= np.min(f) / GRID_STEP and g <= np.max(f) * GRID_STEP]
+        for g in need:
+            lo, hi = g / 2 ** (1 / 6), min(g * 2 ** (1 / 6), 0.49 * self.fs)
+            sos = self._sps.butter(4, [lo, hi], "bandpass", fs=self.fs, output="sos")
+            self._band_peak[g] = self._peak_db(self._sps.sosfilt(sos, self.x))
+        gs = np.array(sorted(self._band_peak))
+        return np.interp(np.log10(f), np.log10(gs), np.array([self._band_peak[v] for v in gs]))
+
+    def detector_db(self, crossovers: Sequence[float], band: int) -> float:
+        """Peak level in dBFS of the input through crossover band ``band``,
+        what the band DRC detects, 0 dBFS for a single band."""
+        xo = tuple(round(float(v), 3) for v in crossovers)
+        if not xo:
+            return 0.0
+        key = (xo, band)
+        if key not in self._detector:
+            y = self.x
+            if band > 0:
+                for b, a in _lr4_sections(xo[band - 1], self.fs, True):
+                    y = self._sps.lfilter(b, a, y)
+            if band < len(xo):
+                for b, a in _lr4_sections(xo[band], self.fs, False):
+                    y = self._sps.lfilter(b, a, y)
+            self._detector[key] = self._peak_db(y)
+        return self._detector[key]
+
+
+def _lr4_sections(fc: float, fs: int, high: bool):
+    """The two 2nd order Butterworth sections of a Linkwitz-Riley 4th order
+    low-pass or high-pass, as in the crossover."""
+    b, a = _biquad_2nd(fc, fs, high)
+    return [(b, a), (b, a)]
 
 
 def ignored_freqs(res: "thd.ThdResult", ignore_db: float) -> Tuple[List[float], List[str]]:
@@ -485,8 +595,7 @@ def solve_band(xs: np.ndarray, allowed_db: np.ndarray, knee: float, ratio: float
 
 
 def _make_band(lower: float, xs: np.ndarray, allowed_db: np.ndarray,
-               opt: DesignOptions) -> Band:
-    boost = opt.total_boost_db
+               opt: DesignOptions, boost: float) -> Band:
     t = solve_band(xs, allowed_db, opt.knee, opt.ratio, boost)
     if t is None and boost == 0:
         return Band(False, lower, target_db=0.0, knee=opt.knee, ratio=opt.ratio)
@@ -500,6 +609,26 @@ def _make_band(lower: float, xs: np.ndarray, allowed_db: np.ndarray,
 def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
                  opt: DesignOptions, max_iter: int = 40,
                  notches: Sequence[Notch] = ()) -> Design:
+    """Design the band DRCs for the crossovers, see _design_bands(). If a
+    band reduces its gain at full scale more than ``max_reduction_db``,
+    heavy compression that pumps audibly, the boost of all bands is
+    lowered by the excess instead."""
+    boost = opt.total_boost_db
+    d = _design_bands(crossovers, g, a, opt, boost, max_iter, notches)
+    if opt.max_reduction_db > 0:
+        for _ in range(3):
+            excess = d.max_reduction_db - opt.max_reduction_db
+            if excess <= 0.05 or d.boost_db <= 0:
+                break
+            d = _design_bands(crossovers, g, a, opt, max(d.boost_db - excess, 0.0),
+                              max_iter, notches)
+    d.boost_wanted_db = boost
+    return d
+
+
+def _design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
+                  opt: DesignOptions, boost: float, max_iter: int = 40,
+                  notches: Sequence[Notch] = ()) -> Design:
     """Design the band DRCs for the given crossover frequencies so that the
     output for a full scale sine through the EQ, the bands and the
     ``notches`` after them stays under the allowed levels ``a`` at the grid
@@ -510,6 +639,8 @@ def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
     bands add up over the allowed level. A notch lowers the output after
     the bands, the bands may give that much more at its frequency."""
     xo = sorted(float(v) for v in crossovers)
+    if opt.input_model == "programme":
+        return _design_bands_programme(xo, g, a, opt, boost, max_iter, notches)
     mags = band_mags(g, xo, opt.fs)
     nb = mags.shape[0]
     x_db = opt.input_db(g)
@@ -534,7 +665,7 @@ def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
     y = np.zeros(g.size)
     for _ in range(max_iter):
         bands = [_make_band(lowers[b], x_in[own[b]] * mags[b][own[b]], a[own[b]] - delta[b],
-                            opt) for b in range(nb)]
+                            opt, boost) for b in range(nb)]
         out = band_outputs(bands, mags, x_db)
         with np.errstate(divide="ignore"):
             y = 20 * np.log10(np.sum(out, axis=0))
@@ -546,9 +677,113 @@ def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
             b = int(np.argmax(out[:, i]))
             dec[b] = max(dec[b], excess[i])
         delta = delta + dec + 0.05
-    return Design(bands, xo, opt.total_boost_db, g, a_out, y + notch_db,
+    # The gain reduction of each band at its highest input
+    red = []
+    for b, band in enumerate(bands):
+        c = band.coefs()
+        xs = x_in * mags[b]
+        red.append(0.0 if c is None else
+                   float(boost - 20 * np.log10(np.min(c.gain_array(xs[own[b]])))))
+    return Design(bands, xo, boost, g, a_out, y + notch_db,
                   eq_loss_db=opt.eq_loss_db,
-                  eq=opt.eq_db is not None, input_db=x_db, notches=list(notches))
+                  eq=opt.eq_db is not None, input_db=x_db, notches=list(notches),
+                  reductions_db=red, input_model="sine")
+
+
+def _design_bands_programme(xo: List[float], g: np.ndarray, a: np.ndarray,
+                            opt: DesignOptions, boost: float, max_iter: int,
+                            notches: Sequence[Notch]) -> Design:
+    """Design the band DRCs for the programme signal input: each band DRC
+    applies one gain, set by the peak of the input through its band, and
+    the output at each frequency, the 1/3 octave band peak of the input
+    through the bands with their gains summed in magnitude, stays under
+    the allowed levels."""
+    pin = opt.programme()
+    mags = band_mags(g, xo, opt.fs)
+    nb = mags.shape[0]
+    c_db = pin.band_peak_db(g)
+    c_in = 10 ** (c_db / 20)
+    det = [pin.detector_db(xo, b) for b in range(nb)]
+    notch_db = np.zeros(g.size)
+    for n in notches:
+        notch_db = notch_db + n.response_db(g, opt.fs)
+    a_out = a
+    a = a - notch_db
+    dom = np.argmax(mags, axis=0)
+    own = []
+    for b in range(nb):
+        k = dom == b
+        if not np.any(k):
+            k = mags[b] >= 0.5
+        if not np.any(k):
+            k = np.ones(g.size, dtype=bool)
+        own.append(k)
+    lowers = [0.0] + xo
+    bands: List[Band] = []
+    gains = np.zeros(nb)
+    y = np.zeros(g.size)
+    # The band outputs also must not clip: their peaks sum to at most full
+    # scale, the band gains are lowered by the excess
+    fs_down = 0.0
+    for _ in range(5):
+        delta = np.zeros(nb)
+        for _ in range(max_iter):
+            bands = []
+            for b in range(nb):
+                with np.errstate(divide="ignore"):
+                    need = (a[own[b]] - delta[b] - c_db[own[b]]
+                            - 20 * np.log10(mags[b][own[b]]))
+                g_max = min(float(np.min(need)), -det[b] - fs_down)
+                band, gains[b] = _make_band_programme(lowers[b], det[b], g_max, opt, boost)
+                bands.append(band)
+            out = mags * c_in * (10 ** (gains / 20))[:, None]
+            with np.errstate(divide="ignore"):
+                y = 20 * np.log10(np.sum(out, axis=0))
+            excess = y - a
+            if np.max(excess) <= 0.05:
+                break
+            dec = np.zeros(nb)
+            for i in np.nonzero(excess > 0.05)[0]:
+                b = int(np.argmax(out[:, i]))
+                dec[b] = max(dec[b], excess[i])
+            delta = delta + dec + 0.05
+        peak = float(20 * np.log10(np.sum(10 ** ((np.array(det) + gains) / 20))))
+        if peak <= 0.05:
+            break
+        fs_down += peak + 0.05
+    with np.errstate(divide="ignore"):
+        for b, band in enumerate(bands):
+            if band.enabled:
+                band.target_db = float(np.max(y[own[b]]))
+    return Design(bands, xo, boost, g, a_out, y + notch_db, eq_loss_db=opt.eq_loss_db,
+                  eq=opt.eq_db is not None, input_db=c_db, notches=list(notches),
+                  reductions_db=[float(boost - v) for v in gains], input_model="programme")
+
+
+def _make_band_programme(lower: float, det_db: float, gain_db: float, opt: DesignOptions,
+                         boost: float) -> Tuple[Band, float]:
+    """The band DRC whose gain at the detected peak ``det_db`` is at most
+    ``gain_db``, with the master gain ``boost``. Returns the band and its
+    gain at the peak."""
+    enabled, thr, post_gain, gain = _band_for_gain(round(det_db, 2), round(gain_db, 2),
+                                                   opt.knee, opt.ratio, round(boost, 2))
+    if not enabled:
+        return Band(False, lower, target_db=0.0, knee=opt.knee, ratio=opt.ratio), 0.0
+    return Band(True, lower, thr, opt.knee, opt.ratio, post_gain), gain
+
+
+@functools.lru_cache(maxsize=65536)
+def _band_for_gain(det_db: float, gain_db: float, knee: float, ratio: float,
+                   boost: float) -> Tuple[bool, float, float, float]:
+    """(enabled, threshold, post gain, gain at the peak) of
+    _make_band_programme(), the design searches repeat the same values."""
+    t = solve_threshold(det_db + gain_db, knee, ratio, boost, x_db=det_db)
+    if t is None and boost == 0:
+        return False, 0.0, 0.0, 0.0
+    thr = 0.0 if t is None else t
+    c = band_coefs(thr, knee, ratio, boost)
+    gain = float(20 * np.log10(c.gain_array(np.array([10 ** (det_db / 20)]))[0]))
+    return True, thr, c.post_gain, gain
 
 
 def _segments(levels: Sequence[float], freqs: Sequence[float], nb: int) -> Optional[List[float]]:
@@ -700,6 +935,13 @@ def describe(design: Design) -> List[str]:
                   f"the EQ, EQ loss {design.eq_loss_db:.1f} dB)")
     lines = [f"{design.name}: mean unused range at full scale {design.unused_db:.1f} dB, "
              f"{boost}"]
+    if math.isfinite(design.boost_wanted_db) and design.boost_wanted_db > design.boost_db + 0.05:
+        lines.append(f"  the boost is lowered from {design.boost_wanted_db:+.1f} dB to keep the "
+                     "gain reduction at full scale in the limit")
+    what = ("the programme signal through the EQ at full scale"
+            if design.input_model == "programme" else "a full scale sine through the EQ")
+    lines.append(f"  input: {what}, gain reduction at full scale "
+                 + ", ".join(f"{v:.1f}" for v in design.reductions_db) + " dB")
     if design.crossovers:
         lines.append("  crossovers " + ", ".join(f"{v:.0f} Hz" for v in design.crossovers))
     for n in design.notches:

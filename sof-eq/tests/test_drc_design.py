@@ -18,6 +18,10 @@ from sof_eq import thd  # noqa: E402
 from sof_eq.cli import main  # noqa: E402
 from sof_eq.target import Target  # noqa: E402
 
+# The full scale sine input model without the gain reduction limit, the
+# strict worst case whose outputs the tests check exactly
+SINE = dict(input_model="sine", max_reduction_db=0.0)
+
 
 def limits_result(limits):
     """A ThdResult whose limits are ``limits`` {freq: level or None}, None
@@ -95,7 +99,7 @@ class TestDesign(unittest.TestCase):
         self.assertGreaterEqual(xo[1] / xo[0], dd.MIN_XOVER_RATIO * 0.999)
 
     def test_bass_limited_speaker(self):
-        prop = dd.propose(limits_result(self.limits), dd.DesignOptions(boost_db=0.0))
+        prop = dd.propose(limits_result(self.limits), dd.DesignOptions(**SINE, boost_db=0.0))
         self.assertTrue(prop.limited)
         by_n = {d.num_bands: d for d in prop.designs}
         for d in prop.designs:
@@ -115,13 +119,13 @@ class TestDesign(unittest.TestCase):
         self.assertEqual(prop.recommended.num_bands, 2)
 
     def test_selected_bands(self):
-        prop = dd.propose(limits_result(self.limits), bands=3)
+        prop = dd.propose(limits_result(self.limits), dd.DesignOptions(**SINE), bands=3)
         self.assertEqual(prop.recommended.num_bands, 3)
         self.assertTrue(prop.selected)
         self.assertIn("<- selected", "\n".join(dd.report(prop)))
 
     def test_boost(self):
-        opt = dd.DesignOptions(boost_db=6.0)
+        opt = dd.DesignOptions(**SINE, boost_db=6.0)
         prop = dd.propose(limits_result(self.limits), opt, bands=2)
         d = prop.recommended
         self.assertLessEqual(d.excess_db, 0.05)
@@ -134,14 +138,14 @@ class TestDesign(unittest.TestCase):
 
     def test_no_limits(self):
         res = limits_result({f: None for f in thd.band_freqs(100, 10000)})
-        prop = dd.propose(res, dd.DesignOptions(boost_db=0.0))
+        prop = dd.propose(res, dd.DesignOptions(**SINE, boost_db=0.0))
         self.assertFalse(prop.limited)
         self.assertEqual(prop.recommended.num_bands, 1)
         self.assertFalse(prop.recommended.bands[0].enabled)
         self.assertIn("needs no limiting", "\n".join(dd.report(prop)))
         # The default boost compresses to keep the full scale output at 0 dBFS
         self.assertEqual(dd.DEFAULT_BOOST_DB, 10.0)
-        d = dd.propose(res, bands=1).recommended
+        d = dd.propose(res, dd.DesignOptions(**SINE), bands=1).recommended
         c = d.bands[0].coefs()
         self.assertAlmostEqual(c.output_db(-60.0), -50.0, places=3)
         self.assertLessEqual(c.output_db(0.0), 1e-4)
@@ -157,6 +161,58 @@ class TestDesign(unittest.TestCase):
         self.assertLess(levels[1], -9.0)
         self.assertEqual(levels[2], 0.0)
         self.assertEqual(len(notes), 2)
+
+
+class TestProgrammeInput(unittest.TestCase):
+    """The programme signal input model and the gain reduction limit."""
+
+    BASS = {100.0: -21.0, 200.0: -21.0, 400.0: -12.0, 800.0: None, 1600.0: None,
+            3150.0: None, 6300.0: None}
+
+    @staticmethod
+    def full_scale_gain(d):
+        """Gain of the single band DRC at a full scale input."""
+        return float(20 * np.log10(d.bands[0].coefs().gain(1.0)))
+
+    def test_ceiling_over_the_sine_model(self):
+        # Music does not put full scale into one 1/3 octave: the full band
+        # DRC is limited much less than for a full scale sine
+        res = limits_result(self.BASS)
+        opt = dict(boost_db=0.0, max_reduction_db=0.0)
+        prog = dd.propose(res, dd.DesignOptions(**opt), bands=1).recommended
+        sine = dd.propose(res, dd.DesignOptions(input_model="sine", **opt),
+                          bands=1).recommended
+        self.assertEqual((prog.input_model, sine.input_model), ("programme", "sine"))
+        self.assertGreater(self.full_scale_gain(prog), self.full_scale_gain(sine) + 5.0)
+        self.assertLessEqual(prog.excess_db, 0.05)
+        # The band peaks of the programme signal are under full scale
+        self.assertLess(float(np.max(prog.input_db)), -5.0)
+
+    def test_no_clipping_without_limits(self):
+        # Clean at full scale everywhere, the boost is limited to full scale
+        res = limits_result({f: None for f in self.BASS})
+        d = dd.propose(res, dd.DesignOptions(boost_db=10.0), bands=1).recommended
+        self.assertLessEqual(self.full_scale_gain(d), 0.05)
+        self.assertAlmostEqual(d.reductions_db[0], 10.0, delta=0.1)
+        two = dd.propose(res, dd.DesignOptions(boost_db=10.0), bands=2).recommended
+        pin = dd.DesignOptions().programme()
+        peak = sum(10 ** ((pin.detector_db(two.crossovers, b) + two.boost_db
+                           - two.reductions_db[b]) / 20) for b in range(2))
+        self.assertLessEqual(20 * math.log10(peak), 0.06)
+
+    def test_gain_reduction_limit_lowers_the_boost(self):
+        res = limits_result({f: -27.0 for f in self.BASS})
+        d = dd.propose(res, dd.DesignOptions(boost_db=10.0), bands=1).recommended
+        self.assertLessEqual(d.max_reduction_db, dd.DEFAULT_MAX_REDUCTION_DB + 0.1)
+        self.assertLess(d.boost_db, 10.0)
+        self.assertEqual(d.boost_wanted_db, 10.0)
+        self.assertIn("the boost is lowered from +10.0 dB", "\n".join(dd.describe(d)))
+        # The output limit is the same, the boost only is lower
+        free = dd.propose(res, dd.DesignOptions(boost_db=10.0, max_reduction_db=0.0),
+                          bands=1).recommended
+        self.assertGreater(free.max_reduction_db, dd.DEFAULT_MAX_REDUCTION_DB + 1.0)
+        self.assertEqual(free.boost_db, 10.0)
+        self.assertAlmostEqual(self.full_scale_gain(d), self.full_scale_gain(free), delta=0.2)
 
 
 class TestCli(unittest.TestCase):
@@ -232,8 +288,8 @@ class TestRangeAndNotch(unittest.TestCase):
         self.assertGreater(r[2], -0.2)
 
     def test_design_with_notch(self):
-        opt = dd.DesignOptions(boost_db=0.0)
-        plain = dd.propose(self.res, dd.DesignOptions(boost_db=0.0, notch=False), bands=2)
+        opt = dd.DesignOptions(**SINE, boost_db=0.0)
+        plain = dd.propose(self.res, dd.DesignOptions(**SINE, boost_db=0.0, notch=False), bands=2)
         prop = dd.propose(self.res, opt, bands=2)
         d = prop.recommended
         self.assertEqual([n.freq for n in d.notches], [1000.0])

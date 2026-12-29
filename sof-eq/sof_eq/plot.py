@@ -786,14 +786,20 @@ def drc_specs(prop, title: str = "") -> List[Tuple[str, PlotSpec]]:
         d0 = prop.designs[0]
         curves.append(Curve("allowed: distortion limit - margin", d0.f, d0.allowed_db,
                             reference=True))
-        if eq:
+        if d0.input_model == "programme":
+            curves.append(Curve("DRC input: 1/3 octave peaks of the programme signal",
+                                d0.f, d0.input_db, color="#8a8a8a"))
+        elif eq:
             curves.append(Curve("DRC input: full scale through the EQ", d0.f, d0.input_db,
                                 color="#8a8a8a"))
     lo = min(prop.freqs) / 1.25
     hi = max(prop.freqs) * 1.25
     xr = (max(lo, 20.0), min(hi, 20000.0))
     bottom = min(min(prop.levels), *(float(np.min(d.output_db)) for d in prop.designs))
-    what = "Output for a full scale sine through the EQ" if eq else "Output at full scale input"
+    if prop.designs and prop.designs[0].input_model == "programme":
+        what = "Output for the full scale programme signal, 1/3 octave peaks"
+    else:
+        what = "Output for a full scale sine through the EQ" if eq else "Output at full scale input"
     out = [("output", PlotSpec(f"{what}{suffix}", curves, x_range=xr,
                                y_label="Level (dBFS)", y_unit="dBFS",
                                y_range=(math.floor(bottom / 6.0) * 6.0 - 6.0, 3.0)))]

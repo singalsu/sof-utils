@@ -312,7 +312,8 @@ class TestEq(unittest.TestCase):
 
     def test_design_with_eq(self):
         import numpy as np
-        opt = dd.DesignOptions(eq_loss_db=6.0, eq_f=[20.0, 20000.0], eq_db=[-6.0, -6.0])
+        opt = dd.DesignOptions(eq_loss_db=6.0, eq_f=[20.0, 20000.0], eq_db=[-6.0, -6.0],
+                               input_model="sine", max_reduction_db=0.0)
         self.assertAlmostEqual(opt.total_boost_db, 16.0)
         np.testing.assert_allclose(opt.input_db([100.0, 1000.0]), [-6.0, -6.0])
         # An EQ boost does not raise the DRC input over full scale
@@ -338,7 +339,8 @@ class TestEq(unittest.TestCase):
             out_dir = os.path.join(d, "ucm")
             write_eq(out_dir, "speaker_acme_laptop_1")
             with contextlib.redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(main(["drc", csv, "--out", out_dir, "--no-blobs"]), 0)
+                self.assertEqual(main(["drc", csv, "--out", out_dir, "--no-blobs",
+                                       "--input", "sine", "--max-reduction", "0"]), 0)
             self.assertIn("programme level loss 6.0 dB", out.getvalue())
             self.assertIn("boost +16.0 dB (+10.0 dB over the level without the EQ",
                           out.getvalue())
