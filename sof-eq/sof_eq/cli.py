@@ -191,7 +191,8 @@ def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
                     opt: LevySmOptions) -> int:
     """Design the EQ and export it as a UCM2 tarball, as Export UCM of the
     user interface."""
-    from .generate import clip_summary, design_blobs, export_ucm_tarball, load_measurement
+    from .generate import (clip_summary, design_blobs, export_ucm_tarball, load_measurement,
+                           loudness_summary)
     from .target import Target
     from .ucm_conf import tarball_install_hint, validate_dmi_field, validate_endpoint
 
@@ -205,6 +206,8 @@ def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
     for fn in files:
         print(f"Wrote {fn}")
     print(clip_summary(res.clip))
+    for line in loudness_summary(res):
+        print(line)
     print()
     for line in tarball_install_hint(files[0], args.blob_root):
         print(line)

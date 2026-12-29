@@ -69,8 +69,10 @@ class TestGui(unittest.TestCase):
         self.assertIn("IIR: HP2 80 Hz + fitted biquads", text)
         self.assertRegex(text, r"Input RMS +-6.0 dBFS")
         self.assertRegex(text, r"Headroom target +0.0 dB")
+        self.assertRegex(text, r"Loudness change +-\d+\.\d dB")
+        self.assertRegex(text, r"EQ gain at 1 kHz +-\d+\.\d dB")
         # The table rows fit the narrow summary pane without wrapping
-        rows = text.split("Programme noise (seed 2):")[1].splitlines()[1:-1]
+        rows = text.split("Programme noise (seed 2):")[1].split("\n\n")[0].splitlines()[1:-1]
         self.assertTrue(rows)
         for row in rows:
             self.assertLessEqual(len(row), 40, row)

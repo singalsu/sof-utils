@@ -15,6 +15,7 @@ loudness normalization, a DRC after the EQ is expected to restore it.
 from __future__ import annotations
 
 import dataclasses
+import math
 import os
 import tarfile
 import tempfile
@@ -27,6 +28,7 @@ from . import blob as eqblob
 from .clip_test import ClipResult, clip_test
 from .design import EqDesign, compute
 from .levy_sm import LevySmOptions, levy_sm_fit
+from .loudness import speaker_loudness_change_db
 from .parametric import PEQ_HP2, PEQ_LP2
 from .program_noise import program_noise
 from .quant import fir_blob_quant, iir_blob_quant
@@ -64,6 +66,9 @@ class DesignResult:
     iir_blob: bytes
     fir_blob: bytes
     clip: ClipResult
+    # Heard through the measured speaker, see sof_eq.loudness
+    loudness_db: float = math.nan     # K-weighted programme loudness change
+    gain_1k_db: float = math.nan      # EQ gain at 1 kHz
 
 
 @dataclass
@@ -208,7 +213,9 @@ def design_blobs(meas: Measurement, opt: Optional[LevySmOptions] = None,
     x2 = program_noise(eq.fs, eq.norm_program_noise_s, eq.norm_program_noise_crest, 2)
     clip = clip_test(eqblob.decode_iir_blob(iir), eqblob.decode_fir_blob(fir), x2,
                      "IEC 60268-1 programme noise, 0 dBFS peak, seed 2")
-    return DesignResult(eq, iir, fir, clip)
+    loud = speaker_loudness_change_db(meas.f, meas.m_db, eq.f, eq.tot_eq_db)
+    g1k = float(np.interp(np.log(1000.0), np.log(eq.f), eq.tot_eq_db))
+    return DesignResult(eq, iir, fir, clip, loud, g1k)
 
 
 def output_files(sys_vendor: str, product_name: str, endpoint: str, out_root: str,
@@ -352,6 +359,15 @@ def clip_summary(clip: ClipResult) -> str:
     return clip.report() + "\n" + last
 
 
+def loudness_summary(res: DesignResult) -> List[str]:
+    """The heard loudness change of a design. The programme noise RMS
+    change of the clipping report is the electrical level change, nearly
+    the same for every EQ, see sof_eq.loudness."""
+    return ["Heard through the measured speaker (K-weighted programme noise):",
+            f"  loudness change {res.loudness_db:+.1f} dB, EQ gain at 1 kHz "
+            f"{res.gain_1k_db:+.1f} dB"]
+
+
 def generate(sys_vendor: str, product_name: str, endpoint: str,
              meas_files: Union[str, Sequence[str]], out_root: str = "ucm2_blobs_sof",
              ctl_dir: Optional[str] = None, opt: Optional[LevySmOptions] = None,
@@ -378,5 +394,7 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
         for fn in files:
             print(f"Wrote {fn}")
         print(clip_summary(res.clip))
+        for line in loudness_summary(res):
+            print(line)
     return GenerateResult(res.eq, res.iir_blob, res.fir_blob,
                           blob_base_name(sys_vendor, product_name, endpoint), files, res.clip)
