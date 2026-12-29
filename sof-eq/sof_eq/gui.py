@@ -33,8 +33,9 @@ from .generate import (DEFAULT_CREST, DesignResult, FirOptions, clip_summary,  #
                        export_ucm_tarball, load_measurement, smoothed_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
-from .plot import (PlotSpec, design_specs, draw_plot, measured_spec,  # noqa: E402
-                   measurement_spec, save_png)
+from .gui_drc import DrcPage  # noqa: E402
+from .plot import (HeatmapSpec, PlotSpec, design_specs, draw_heatmap,  # noqa: E402
+                   draw_plot, measured_spec, measurement_spec, save_png)
 from .target import Target, TargetError  # noqa: E402
 from .theme import apply_dark_theme  # noqa: E402
 from .ucm_conf import (UCM_BLOB_ROOT, tarball_install_hint, validate_endpoint,  # noqa: E402
@@ -96,9 +97,10 @@ DMI_PRODUCT_HINT = "DMI product_name"
 class PlotArea(Gtk.DrawingArea):
     """Frequency response plot with a hover readout."""
 
-    def __init__(self) -> None:
+    def __init__(self, empty: str = "No data yet: measure, or add measurement files") -> None:
         super().__init__()
-        self.spec: Optional[PlotSpec] = None
+        self.spec = None    # a PlotSpec or a HeatmapSpec
+        self.empty = empty
         self._hover_x: Optional[float] = None
         self.set_hexpand(True)
         self.set_vexpand(True)
@@ -110,7 +112,7 @@ class PlotArea(Gtk.DrawingArea):
         motion.connect("leave", self._on_leave)
         self.add_controller(motion)
 
-    def set_spec(self, spec: Optional[PlotSpec]) -> None:
+    def set_spec(self, spec) -> None:
         """Show ``spec``, None for an empty plot."""
         self.spec = spec
         self.queue_draw()
@@ -124,11 +126,14 @@ class PlotArea(Gtk.DrawingArea):
         self.queue_draw()
 
     def _on_draw(self, _area, cr, width: int, height: int) -> None:
+        if isinstance(self.spec, HeatmapSpec):
+            draw_heatmap(cr, width, height, self.spec, dark=True)
+            return
         draw_plot(cr, width, height, self.spec, dark=True, hover_x=self._hover_x)
         if self.spec is None:
             cr.set_source_rgb(0.6, 0.6, 0.6)
             cr.set_font_size(13)
-            msg = "No data yet: measure, or add measurement files"
+            msg = self.empty
             ext = cr.text_extents(msg)
             cr.move_to((width - ext.x_advance) / 2, height / 2)
             cr.show_text(msg)
@@ -165,7 +170,7 @@ def _clip_rows(c) -> List[str]:
     return rows
 
 
-class SofEqWindow(Gtk.ApplicationWindow):
+class SofEqWindow(DrcPage, Gtk.ApplicationWindow):
     """Main window of sof-eq."""
 
     def __init__(self, app: Gtk.Application, ssh: Optional[str] = None,
@@ -187,8 +192,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self._mic_probe_pending = False
         self._drc_card: Optional[int] = None    # card of the shown DRC state
         self._drc_read_pending = False
+        self._init_drc()
         self._build_header(ssh)
         self._build_body(data_dir)
+        self._on_page()
         for fn in meas_files or []:
             self.add_measurement(fn, checked=True)
         self._update_buttons()
@@ -212,21 +219,23 @@ class SofEqWindow(Gtk.ApplicationWindow):
         hbar.pack_start(self.detect_btn)
         self.measure_btn = Gtk.Button(label="Measure")
         self.measure_btn.add_css_class("suggested-action")
-        self.measure_btn.set_tooltip_text("Play the MLS from each speaker channel and capture it")
-        self.measure_btn.connect("clicked", lambda _b: self.on_measure())
+        self.measure_btn.connect("clicked", lambda _b: self.on_measure_thd() if self.drc_mode()
+                                 else self.on_measure())
         hbar.pack_start(self.measure_btn)
         self.design_btn = Gtk.Button(label="Design EQ")
-        self.design_btn.set_tooltip_text("Design the EQ from the checked measurements")
-        self.design_btn.connect("clicked", lambda _b: self.on_design())
+        self.design_btn.connect("clicked", lambda _b: self.on_propose() if self.drc_mode()
+                                else self.on_design())
         hbar.pack_start(self.design_btn)
         self.spinner = Gtk.Spinner()
         hbar.pack_end(self.spinner)
         self.export_btn = Gtk.Button(label="Export UCM…")
-        self.export_btn.set_tooltip_text("Write the UCM2 blobs and product configuration as a "
-                                         "tar.gz to extract into the UCM2 blobs/sof directory, "
-                                         "and the sof-ctl blobs and plots, into a folder")
-        self.export_btn.connect("clicked", lambda _b: self.on_export())
+        self.export_btn.connect("clicked", lambda _b: self.on_export_drc() if self.drc_mode()
+                                else self.on_export())
         hbar.pack_end(self.export_btn)
+        # The EQ and DRC pages: the settings, the plots and the summary
+        self.page_stack = Gtk.Stack()
+        self.page_switcher = Gtk.StackSwitcher(stack=self.page_stack)
+        hbar.set_title_widget(self.page_switcher)
 
     def _build_body(self, data_dir: str) -> None:
         outer = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL)
@@ -261,9 +270,15 @@ class SofEqWindow(Gtk.ApplicationWindow):
         grid.attach(widget, 1, row, 1, 1)
         return row + 1
 
+    def _page_grid(self) -> Gtk.Grid:
+        grid = Gtk.Grid(column_spacing=8, row_spacing=4)
+        for m in ("start", "end"):
+            getattr(grid, f"set_margin_{m}")(10)
+        return grid
+
     def _build_left(self, data_dir: str) -> Gtk.Widget:
         grid = Gtk.Grid(column_spacing=8, row_spacing=4)
-        for m in ("start", "end", "top", "bottom"):
+        for m in ("start", "end", "top"):
             getattr(grid, f"set_margin_{m}")(10)
         r = 0
         grid.attach(_heading("Device"), 0, r, 2, 1)
@@ -274,6 +289,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "Product", self.product_entry)
         self.endpoint_entry = Gtk.Entry(text="speaker")
         r = self._grid_row(grid, r, "Endpoint", self.endpoint_entry)
+        self.blobroot_entry = Gtk.Entry(text=UCM_BLOB_ROOT)
+        r = self._grid_row(grid, r, "UCM blob root", self.blobroot_entry)
 
         grid.attach(_heading("Measurement"), 0, r, 2, 1)
         r += 1
@@ -309,7 +326,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
                                          "device is enabled.")
         grid.attach(self.prep_check, 0, r, 2, 1)
         r += 1
+        shared = grid
 
+        grid = self._page_grid()
+        r = 0
         grid.attach(_heading("Measurements to average"), 0, r, 2, 1)
         r += 1
         self.meas_list = Gtk.ListBox()
@@ -414,11 +434,19 @@ class SofEqWindow(Gtk.ApplicationWindow):
         corr.append(Gtk.Label(label="-"))
         corr.append(self.corr_hi_spin)
         r = self._grid_row(grid, r, "Correct (Hz)", corr)
-        self.blobroot_entry = Gtk.Entry(text=UCM_BLOB_ROOT)
-        r = self._grid_row(grid, r, "UCM blob root", self.blobroot_entry)
+        eq_grid = grid
+        drc_grid = self._page_grid()
+        self._build_drc_left(drc_grid, 0)
+        self.left_stack = Gtk.Stack(vhomogeneous=False)
+        self.left_stack.add_named(eq_grid, "eq")
+        self.left_stack.add_named(drc_grid, "drc")
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4)
+        box.set_margin_bottom(10)
+        box.append(shared)
+        box.append(self.left_stack)
         sw = Gtk.ScrolledWindow()
         sw.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        sw.set_child(grid)
+        sw.set_child(box)
         return sw
 
     def _build_center(self) -> Gtk.Widget:
@@ -430,7 +458,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
             area = PlotArea()
             self.plots[key] = area
             self.notebook.append_page(area, Gtk.Label(label=title))
-        vpaned.set_start_child(self.notebook)
+        self.page_stack.add_titled(self.notebook, "eq", "EQ")
+        self.page_stack.add_titled(self._build_drc_center(), "drc", "DRC")
+        self.page_stack.connect("notify::visible-child-name", lambda *_a: self._on_page())
+        vpaned.set_start_child(self.page_stack)
         vpaned.set_resize_start_child(True)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
         box.append(_heading("Log"))
@@ -445,6 +476,12 @@ class SofEqWindow(Gtk.ApplicationWindow):
         return vpaned
 
     def _build_right(self) -> Gtk.Widget:
+        self.right_stack = Gtk.Stack()
+        self.right_stack.add_named(self._build_eq_right(), "eq")
+        self.right_stack.add_named(self._build_drc_right(), "drc")
+        return self.right_stack
+
+    def _build_eq_right(self) -> Gtk.Widget:
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
         for m in ("start", "end", "top", "bottom"):
             getattr(box, f"set_margin_{m}")(10)
@@ -468,6 +505,37 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.drc_check.connect("toggled", lambda b: self.on_drc(b.get_active()))
         box.append(self.drc_check)
         return box
+
+    def drc_mode(self) -> bool:
+        """True when the DRC page is shown."""
+        return self.page_stack.get_visible_child_name() == "drc"
+
+    def _on_page(self) -> None:
+        """Show the settings and the summary of the page, and point the
+        header bar buttons to it."""
+        page = "drc" if self.drc_mode() else "eq"
+        self.left_stack.set_visible_child_name(page)
+        self.right_stack.set_visible_child_name(page)
+        if page == "drc":
+            self.measure_btn.set_tooltip_text("Measure the speaker distortion with a stepped "
+                                              "sine level and frequency sweep")
+            self.design_btn.set_label("Propose DRC")
+            self.design_btn.set_tooltip_text("Propose the DRC and multiband DRC from the "
+                                             "distortion measurement")
+            self.export_btn.set_tooltip_text("Write the DRC and multiband DRC blobs and the "
+                                             "product configuration as a tar.gz to extract "
+                                             "into the UCM2 blobs/sof directory, merged with "
+                                             "an EQ tarball in the folder, and the plots")
+        else:
+            self.measure_btn.set_tooltip_text("Play the MLS from each speaker channel and "
+                                              "capture it")
+            self.design_btn.set_label("Design EQ")
+            self.design_btn.set_tooltip_text("Design the EQ from the checked measurements")
+            self.export_btn.set_tooltip_text("Write the UCM2 blobs and product configuration "
+                                             "as a tar.gz to extract into the UCM2 blobs/sof "
+                                             "directory, and the sof-ctl blobs and plots, "
+                                             "into a folder")
+        self._update_buttons()
 
     # -------------------------------------------------------------- helpers
 
@@ -497,10 +565,17 @@ class SofEqWindow(Gtk.ApplicationWindow):
         have_dev = det is not None and bool(self._selected_hw(self.speaker_dd, det.playback))
         for w in (self.detect_btn, self.ssh_entry):
             w.set_sensitive(idle)
-        self.measure_btn.set_sensitive(idle and have_dev)
-        self.design_btn.set_sensitive(idle and any(c.get_active() for c, _r, _p in
-                                                   self.meas_rows))
-        self.export_btn.set_sensitive(idle and self.design is not None)
+        if self.drc_mode():
+            self.measure_btn.set_sensitive(idle and (have_dev
+                                                     or self.thd_sim_check.get_active()))
+            self.design_btn.set_sensitive(idle and self.thd_res is not None)
+            self.export_btn.set_sensitive(idle and self.drc_prop is not None)
+        else:
+            self.measure_btn.set_sensitive(idle and have_dev)
+            self.design_btn.set_sensitive(idle and any(c.get_active() for c, _r, _p in
+                                                       self.meas_rows))
+            self.export_btn.set_sensitive(idle and self.design is not None)
+        self._drc_update_buttons(idle, have_dev)
         self.apply_btn.set_sensitive(idle and have_dev and self.design is not None)
         self.pass_btn.set_sensitive(idle and have_dev)
         self.drc_check.set_sensitive(idle and have_dev)
@@ -1041,6 +1116,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         # Reflect the DRC state without writing it to the target again
         self._drc_guard = True
         self.drc_check.set_active(on)
+        self.drc_check2.set_active(on)
         self._drc_guard = False
 
     def _design_options(self):
@@ -1257,6 +1333,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
             elif result == 0:
                 self.log(f"No playback DRC switch on card {card}")
                 self._set_drc_check(False)
+            else:
+                # Both pages show the same switch
+                self._set_drc_check(on)
 
         self.run_job(f"Playback DRC {'on' if on else 'off'}", work, done)
 

@@ -556,7 +556,6 @@ def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
 def cmd_thd(args) -> int:
     """Run the distortion sweep."""
     from . import prep, thd
-    from .volume import MaxVolume
 
     if args.freqs:
         freqs = sorted(float(v) for v in args.freqs.split(",") if v.strip())
@@ -608,24 +607,13 @@ def cmd_thd(args) -> int:
         res = thd.measure_thd(dev.target, cfg)
         res.vendor, res.product = "", ""
     else:
-        from .devices import card_of
-        if not args.no_prep:
-            try:
-                prep.prep_devices(dev.target, [dev.speaker], playback_only=True)
-            except prep.PrepError as e:
-                print(f"{e}, the measurement would include the DSP processing, use --no-prep "
-                      "to measure anyway", file=sys.stderr)
-                return 1
-        card = card_of(dev.speaker)
-        if args.no_volume or card is None:
-            if not args.no_volume:
-                print(f"Cannot set the volume of {dev.speaker}, give the PCM as hw:C,D",
-                      file=sys.stderr)
-                return 1
-            res = thd.measure_thd(dev.target, cfg)
-        else:
-            with MaxVolume(dev.target, card, args.endpoint):
-                res = thd.measure_thd(dev.target, cfg)
+        try:
+            res = thd.measure_device(dev.target, cfg, args.endpoint, not args.no_prep,
+                                     not args.no_volume)
+        except prep.PrepError as e:
+            print(f"{e}, the measurement would include the DSP processing, use --no-prep "
+                  "to measure anyway", file=sys.stderr)
+            return 1
     if not args.simulate:
         res.vendor, res.product = dev.vendor or "", dev.product or ""
     print()
@@ -764,13 +752,8 @@ def _find_eq(args, vendor: str, product: str):
 
 
 def _use_eq(opt, eq) -> None:
-    """Design with the EQ: its loss in the boost and its response limiting
-    the DRC input."""
-    import numpy as np
-    f = np.geomspace(20.0, 20000.0, 400)
-    opt.eq_loss_db = eq.loss_db
-    opt.eq_f = f
-    opt.eq_db = eq.response_db(f, opt.fs)
+    from .drc_eq import use_eq
+    use_eq(opt, eq)
 
 
 def _thd_id(path: str) -> str:

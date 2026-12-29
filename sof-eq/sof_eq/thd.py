@@ -680,6 +680,30 @@ def _play_level(capture: Callable[[np.ndarray], np.ndarray], freqs: List[float],
                          own_thr)
 
 
+def measure_device(target: Target, cfg: ThdConfig, endpoint: str = "speaker",
+                   do_prep: bool = True, max_volume: bool = True,
+                   log: Callable[[str], None] = print) -> ThdResult:
+    """Run the sweep on ``target`` as the thd command does: the playback EQs
+    of the speaker card set to pass-through and the DRC off (``do_prep``),
+    and the SOF gains of ``endpoint`` at the maximum during the sweep and
+    restored after it (``max_volume``). Raises prep.PrepError if the prep
+    fails, the limits would include the DSP processing, and ThdError if
+    the speaker is not given as hw:C,D for the volume."""
+    from . import prep
+    from .devices import card_of
+    from .volume import MaxVolume
+
+    if do_prep:
+        prep.prep_devices(target, [cfg.speaker], log=log, playback_only=True)
+    if not max_volume:
+        return measure_thd(target, cfg, log)
+    card = card_of(cfg.speaker)
+    if card is None:
+        raise ThdError(f"Cannot set the volume of {cfg.speaker}, give the PCM as hw:C,D")
+    with MaxVolume(target, card, endpoint, log=log):
+        return measure_thd(target, cfg, log)
+
+
 def _probe_buzz(res: ThdResult, pts: List[ThdPoint], probing: Dict[float, List[ThdPoint]],
                 own_thr: Dict[float, float], cfg: ThdConfig, li: int,
                 log: Callable[[str], None]) -> None:

@@ -132,6 +132,14 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   the checked measurements, its 1 octave smoothed version and the target
   response as the design uses them, already before the design, and the
   target follows the High-pass and Target low-pass fields.
+  The DRC page, selected in the header bar, runs the distortion sweep
+  below after a confirmation, or loads a `thd-<id>.csv` measurement, and
+  shows the heat map, distortion and limit plots. It proposes the DRC
+  and multiband DRC with the band count, margin, boost, knee, ratio,
+  ignore and notch options of the `drc` command, designed with the EQ of
+  the EQ page or of given blob files. The proposal can be written to the
+  speaker card for listening, and exported as the DRC UCM2 tarball,
+  merged with an EQ tarball exported into the same folder.
 
 - **Distortion limits** (`sof-eq thd`): sine bursts at the 1/3 octave
   frequencies of 100 Hz - 10 kHz (`--f-min`, `--f-max`, `--octave`,

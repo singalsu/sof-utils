@@ -95,6 +95,29 @@ def load_eq(paths: Sequence[str]) -> Optional[EqInfo]:
         used.append(p)
     if not used:
         return None
+    return _eq_info(iir, fir, used)
+
+
+def eq_from_blobs(iir_blob: Optional[bytes], fir_blob: Optional[bytes],
+                  name: str = "EQ design") -> Optional[EqInfo]:
+    """The EQ of IIR and FIR blobs in memory, e.g. of the EQ designed in the
+    user interface. None without blobs."""
+    if not iir_blob and not fir_blob:
+        return None
+    return _eq_info(eqblob.decode_iir_blob(iir_blob) if iir_blob else None,
+                    eqblob.decode_fir_blob(fir_blob) if fir_blob else None, [name])
+
+
+def _eq_info(iir, fir, used: Sequence[str]) -> EqInfo:
     x = program_noise(float(FS), PROGRAM_T_S, PROGRAM_CREST, 2)
     clip = clip_test(iir, fir, x)
-    return EqInfo(iir, fir, used, clip.in_rms_db - clip.out_rms_db)
+    return EqInfo(iir, fir, list(used), clip.in_rms_db - clip.out_rms_db)
+
+
+def use_eq(opt, eq: EqInfo) -> None:
+    """Design the DRC (drc_design.DesignOptions ``opt``) with the EQ: its
+    loss in the boost and its response limiting the DRC input."""
+    f = np.geomspace(20.0, 20000.0, 400)
+    opt.eq_loss_db = eq.loss_db
+    opt.eq_f = f
+    opt.eq_db = eq.response_db(f, opt.fs)
