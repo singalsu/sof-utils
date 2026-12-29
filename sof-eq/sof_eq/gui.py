@@ -27,13 +27,13 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DesignResult, FirOptions, clip_summary, design_blobs,  # noqa: E402
-                       load_measurement, write_ucm_tarball)
+                       export_ucm_tarball, load_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
 from .plot import PlotSpec, design_specs, draw_plot, measurement_spec, save_png  # noqa: E402
 from .target import Target, TargetError  # noqa: E402
 from .theme import apply_dark_theme  # noqa: E402
-from .ucm_conf import (UCM_BLOB_ROOT, blob_base_name, tarball_install_hint,  # noqa: E402
+from .ucm_conf import (UCM_BLOB_ROOT, tarball_install_hint, validate_endpoint,  # noqa: E402
                        validate_dmi_field)
 
 APP_ID = "org.thesofproject.SofEq"
@@ -923,7 +923,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
             # The names are also directories and files of the UCM2 tree
             validate_dmi_field("sys_vendor", vendor)
             validate_dmi_field("product_name", product)
-            base = blob_base_name(vendor, product, endpoint)
+            validate_endpoint(endpoint)
         except ValueError as e:
             self.log(f"Export: {e}")
             return
@@ -935,36 +935,18 @@ class SofEqWindow(Gtk.ApplicationWindow):
             except GLib.Error:
                 return
             if folder is not None:
-                self._export_to(folder.get_path(), vendor, product, endpoint, base)
+                self._export_to(folder.get_path(), vendor, product, endpoint)
         dlg.select_folder(self, None, chosen)
 
-    def _export_to(self, out: str, vendor: str, product: str, endpoint: str, base: str) -> None:
+    def _export_to(self, out: str, vendor: str, product: str, endpoint: str) -> None:
         design = self.design
         blob_root = self.blobroot_entry.get_text().strip() or UCM_BLOB_ROOT
         target = self.target()
 
         def work():
-            # Merge with the product config installed on the target, the
-            # tarball replaces it when extracted. Only a missing file is
-            # empty, a failed read stops the export so that the tarball
-            # does not drop the EQs of the other endpoints.
-            conf = os.path.join(blob_root, "product_configs", vendor, f"{product}.conf")
-            try:
-                installed = target.read_file_if_exists(conf)
-            except TargetError as e:
-                raise TargetError(f"Cannot read {conf} of {target.name}, not exported: {e}") from e
-            if installed.strip():
-                self.log(f"Merging with {conf} of {target.name}")
-            tar_path, files = write_ucm_tarball(design, vendor, product, endpoint, out,
-                                                blob_root=blob_root, installed_conf=installed)
-            files.insert(0, tar_path)
-            pdir = os.path.join(out, "plots")
-            os.makedirs(pdir, exist_ok=True)
-            for stem, spec in design_specs(design.eq):
-                fn = os.path.join(pdir, f"eq-{base}-{stem}.png")
-                save_png(spec, fn)
-                files.append(fn)
-            return files
+            return export_ucm_tarball(design, vendor, product, endpoint, out, target,
+                                      blob_root=blob_root, plot_dir=os.path.join(out, "plots"),
+                                      log=self.log)
 
         def done(files) -> None:
             for fn in files:

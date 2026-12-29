@@ -94,6 +94,12 @@ same as with the Octave tools.
 # Measure a device over SSH:
 ./sof-eq run --ssh root@dut --prep
 
+# Export the design as a UCM2 tarball, as Export UCM of the user
+# interface, merged with the product config installed on the device:
+./sof-eq run --ssh root@dut --prep --tarball --out export
+./sof-eq design --vendor ACME --product LAPTOP-1 --ssh root@dut --tarball \
+    --out export data/mls-*.txt
+
 # Check the detected devices without playing anything:
 ./sof-eq measure --dry-run
 
@@ -130,13 +136,16 @@ sudo cp -n 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf' \
     '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf'
 ```
 
-**Export UCM** in the user interface writes into the chosen folder a
-tarball `<endpoint>_<vendor>_<product>_ucm2.tar.gz` with the blobs and
-the product config relative to the `blobs/sof/` directory, the sof-ctl
-text blobs and the plots. The UCM2 tree is built in a temporary
-directory, and the product config installed on the target, if any, is
-merged into it, so extracting the tarball on that target keeps the EQs
-of the other endpoints:
+**Export UCM** in the user interface, and `--tarball` of `design` and
+`run` into the `--out` folder, writes a tarball
+`<endpoint>_<vendor>_<product>_ucm2.tar.gz` with the blobs and the
+product config relative to the `blobs/sof/` directory, and the sof-ctl
+text blobs. The user interface adds the plots into the folder, the
+commands write them as without `--tarball`. The UCM2 tree is built in a
+temporary directory, and the product config installed on the target, if
+any, is merged into it, so extracting the tarball on that target keeps
+the EQs of the other endpoints. The target of `design --tarball` is this
+machine unless `--ssh` is given:
 
 ```
 sudo mkdir -p /usr/share/alsa/ucm2/blobs/sof

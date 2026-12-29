@@ -19,7 +19,7 @@ import os
 import tarfile
 import tempfile
 from dataclasses import dataclass
-from typing import List, Optional, Sequence, Tuple, Union
+from typing import Callable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 
@@ -296,6 +296,50 @@ def write_ucm_tarball(res: DesignResult, sys_vendor: str, product_name: str, end
             for top in ("ipc4", "product_configs"):
                 tar.add(os.path.join(tree, top), arcname=top, filter=_root_owned)
     return tar_path, [f for f in files if not f.startswith(tree)]
+
+
+def export_ucm_tarball(res: DesignResult, sys_vendor: str, product_name: str, endpoint: str,
+                       out_dir: str, target=None, blob_root: str = UCM_BLOB_ROOT,
+                       plot_dir: Optional[str] = None,
+                       log: Callable[[str], None] = print) -> List[str]:
+    """Export a design as the UCM2 tarball of :func:`write_ucm_tarball`,
+    merged with the product configuration installed on ``target`` (a
+    :class:`sof_eq.target.Target`, None for no merge), and the design plots
+    into ``plot_dir`` if given. The export of the command line and of the
+    user interface.
+
+    Only a missing installed file is empty, a failed read raises
+    TargetError and nothing is written, so that the tarball does not drop
+    the EQs of the other endpoints when extracted. Returns the written
+    paths, the tarball first.
+    """
+    from .target import TargetError
+
+    validate_dmi_field("sys_vendor", sys_vendor)
+    validate_dmi_field("product_name", product_name)
+    validate_endpoint(endpoint)
+    installed = ""
+    if target is not None:
+        conf = os.path.join(blob_root, "product_configs", sys_vendor, f"{product_name}.conf")
+        try:
+            installed = target.read_file_if_exists(conf)
+        except TargetError as e:
+            raise TargetError(f"Cannot read {conf} of {target.name}, not exported: {e}") from e
+        if installed.strip():
+            log(f"Merging with {conf} of {target.name}")
+    tar_path, files = write_ucm_tarball(res, sys_vendor, product_name, endpoint, out_dir,
+                                        blob_root=blob_root, installed_conf=installed)
+    files.insert(0, tar_path)
+    if plot_dir:
+        from .plot import design_specs, save_png
+
+        os.makedirs(plot_dir, exist_ok=True)
+        base = blob_base_name(sys_vendor, product_name, endpoint)
+        for stem, spec in design_specs(res.eq):
+            fn = os.path.join(plot_dir, f"eq-{base}-{stem}.png")
+            save_png(spec, fn)
+            files.append(fn)
+    return files
 
 
 def clip_summary(clip: ClipResult) -> str:
