@@ -158,6 +158,10 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--ignore-db", type=float, default=dd.DEFAULT_IGNORE_DB, metavar="DB",
                    help="ignore the lowest and highest frequencies whose response is DB or "
                         f"more under 1 kHz, 0 keeps all (default: {dd.DEFAULT_IGNORE_DB:g})")
+    p.add_argument("--speaker-resp", nargs="+", metavar="FILE",
+                   help="speaker response measurements of the EQ design, mls-<id>.txt: the "
+                        "boost gets the EQ loudness loss heard through the speaker instead of "
+                        "the programme level loss")
     p.add_argument("--no-eq", action="store_true",
                    help="design without the EQ, the boost is then over the DRC input level")
     p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
@@ -747,7 +751,12 @@ def _find_eq(args, vendor: str, product: str):
         return None
     eq = drc_eq.load_eq(paths)
     print(f"EQ: {', '.join(paths)}")
-    print(f"    programme level loss {eq.loss_db:.1f} dB, added to the boost")
+    if args.speaker_resp:
+        from .generate import load_measurement
+        meas = load_measurement(args.speaker_resp, verbose=False)
+        drc_eq.with_speaker(eq, meas.f, meas.m_db)
+        print(f"    speaker response: {', '.join(args.speaker_resp)}")
+    print(f"    {eq.loss_kind} loss {eq.loss_db:.1f} dB, added to the boost")
     return eq
 
 

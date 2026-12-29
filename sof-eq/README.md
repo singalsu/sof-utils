@@ -223,7 +223,11 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   blobs that `sof-eq design` wrote for the same vendor, product and
   endpoint in the `--out` tree are found automatically, or they are given
   with `--eq-iir` and `--eq-fir` (`--no-eq` ignores them). The programme
-  signal level loss of the EQ is added to the boost, so `--boost` is the
+  signal level loss of the EQ is added to the boost, or with the speaker
+  response measurements of the EQ design (`--speaker-resp mls-<id>.txt`,
+  or on the DRC page of the user interface the EQ of the EQ page) the EQ
+  loudness loss heard through the speaker, which is larger for an EQ
+  that boosts bass the speaker does not play. `--boost` is then the
   gain of quiet content over its level without the EQ and the DRC, e.g.
   +10 dB with a 7 dB EQ loss is a DRC gain of 17 dB. The full scale check
   uses the highest DRC input of each frequency, a full scale sine through

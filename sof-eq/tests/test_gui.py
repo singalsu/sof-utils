@@ -663,7 +663,9 @@ class TestGui(unittest.TestCase):
             buf = w.drc_summary_view.get_buffer()
             text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
             self.assertIn("EQ: EQ design", text)
-            self.assertIn("added to the boost", text)
+            # The speaker response of the EQ design is known
+            self.assertIn(f"loudness through the speaker loss {-w.design.loudness_db:.1f} dB",
+                          text)
             # The EQ tarball first, the DRC tarball is merged with it
             w._export_to(out, "ACME", "LAPTOP-1", "speaker")
             self.assertTrue(self._wait(lambda: not w.busy))

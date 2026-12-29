@@ -351,6 +351,26 @@ class TestEq(unittest.TestCase):
                 self.assertEqual(main(["drc", csv, "--no-blobs", "--eq-iir", iir,
                                        "--out", os.path.join(d, "none")]), 0)
             self.assertIn("programme level loss 6.0 dB", out.getvalue())
+            # With the speaker response the boost gets the heard loudness
+            # loss, a flat EQ loses its gain also through the speaker
+            spk = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data",
+                               "mls_synthetic_speaker.txt")
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["drc", csv, "--out", out_dir, "--no-blobs",
+                                       "--speaker-resp", spk]), 0)
+            self.assertIn("loudness through the speaker loss 6.0 dB", out.getvalue())
+
+    def test_eq_loss_through_the_speaker(self):
+        import numpy as np
+        from sof_eq import drc_eq
+        with tempfile.TemporaryDirectory() as d:
+            write_eq(d, "speaker_acme_laptop_1", iir_gain=0.25)
+            eq = drc_eq.load_eq(drc_eq.eq_blob_paths(d, "speaker_acme_laptop_1"))
+        self.assertEqual(eq.loss_kind, "programme level")
+        f = np.geomspace(20.0, 20000.0, 100)
+        drc_eq.with_speaker(eq, f, np.where(f < 300, -40.0, 0.0))
+        self.assertEqual(eq.loss_kind, "loudness through the speaker")
+        self.assertAlmostEqual(eq.loss_db, 12.04, places=1)
 
 
 class TestNotchBlob(unittest.TestCase):

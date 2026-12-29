@@ -6,6 +6,7 @@ selection, the log, the jobs and the plot areas."""
 
 from __future__ import annotations
 
+import math
 import os
 from typing import List, Optional
 
@@ -372,7 +373,13 @@ class DrcPage:
         if iir or fir:
             return drc_eq.load_eq([p for p in (iir, fir) if p])
         if self.design is not None:
-            return drc_eq.eq_from_blobs(self.design.iir_blob, self.design.fir_blob)
+            eq = drc_eq.eq_from_blobs(self.design.iir_blob, self.design.fir_blob)
+            # The speaker response of the design is known: the loudness
+            # loss heard through the speaker
+            if eq is not None and math.isfinite(self.design.loudness_db):
+                eq.loss_db = -self.design.loudness_db
+                eq.loss_kind = "loudness through the speaker"
+            return eq
         return None
 
     def on_propose(self) -> None:
@@ -410,7 +417,7 @@ class DrcPage:
             lines = []
             if eq is not None:
                 lines += [f"EQ: {', '.join(eq.paths)}",
-                          f"  programme level loss {eq.loss_db:.1f} dB, added to the boost", ""]
+                          f"  {eq.loss_kind} loss {eq.loss_db:.1f} dB, added to the boost", ""]
             else:
                 lines += ["EQ: none, the boost is over the DRC input level", ""]
             lines += list(dd.report(prop)) + [""] + self._thd_summary()

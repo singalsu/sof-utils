@@ -35,7 +35,10 @@ class EqInfo:
     iir: Optional[eqblob.EqBlob]
     fir: Optional[eqblob.EqBlob]
     paths: Sequence[str]
-    loss_db: float = 0.0        # programme signal RMS level loss
+    loss_db: float = 0.0        # level loss, added to the DRC boost
+    # The programme signal RMS loss, the electrical level, or the heard
+    # loudness loss through the speaker, see with_speaker()
+    loss_kind: str = "programme level"
 
     def response_db(self, f: Sequence[float], fs: int = FS) -> np.ndarray:
         """Magnitude response in dB of the first channel."""
@@ -96,6 +99,19 @@ def load_eq(paths: Sequence[str]) -> Optional[EqInfo]:
     if not used:
         return None
     return _eq_info(iir, fir, used)
+
+
+def with_speaker(eq: EqInfo, f_spk: Sequence[float], spk_db: Sequence[float]) -> EqInfo:
+    """Use the loudness loss of the EQ heard through the speaker response
+    ``spk_db`` at ``f_spk`` instead of the programme level loss. A small
+    speaker does not play the bass an EQ boosts, the programme level loss
+    is nearly the same for every EQ, see sof_eq.loudness."""
+    from .loudness import speaker_loudness_change_db
+
+    f = np.geomspace(20.0, 20000.0, 400)
+    eq.loss_db = -speaker_loudness_change_db(f_spk, spk_db, f, eq.response_db(f))
+    eq.loss_kind = "loudness through the speaker"
+    return eq
 
 
 def eq_from_blobs(iir_blob: Optional[bytes], fir_blob: Optional[bytes],

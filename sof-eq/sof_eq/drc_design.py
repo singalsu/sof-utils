@@ -353,7 +353,7 @@ class DesignOptions:
     boost_db: float = DEFAULT_BOOST_DB   # over the level without the EQ
     band_tol_db: float = DEFAULT_BAND_TOL_DB
     fs: int = FS
-    eq_loss_db: float = 0.0              # programme level loss of the EQ before the DRC
+    eq_loss_db: float = 0.0              # level or loudness loss of the EQ before the DRC
     eq_f: Optional[Sequence[float]] = None   # EQ magnitude response
     eq_db: Optional[Sequence[float]] = None
     notch: bool = True                   # notches for narrow dips in multiband designs
