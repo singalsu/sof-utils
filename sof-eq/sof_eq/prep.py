@@ -27,6 +27,17 @@ _CTL_RE = re.compile(r"^numid=(\d+),.*name='(.*)'\s*$")
 MIN_BLOB_BYTES = 64
 
 
+def amixer(card: int, *args: str) -> List[str]:
+    """Return the amixer command for the controls of ``card``.
+
+    The hw device is used, like sof-ctl does: ``amixer -c N`` opens
+    sysdefault:N, which UCM can redirect to a remap control plugin, e.g.
+    for SoundWire cards without codec volume controls. Looking up an
+    element by name fails there and its numids differ from hw:N.
+    """
+    return ["amixer", "-D", f"hw:{card}", *args]
+
+
 def pass_blobs() -> tuple:
     """Return the (IIR, FIR) IPC4 pass-through blobs. Both channels are
     assigned to bypass."""
@@ -38,7 +49,7 @@ def pass_blobs() -> tuple:
 def list_controls(target: Target, card: int) -> List[tuple]:
     """Return (numid, name) of the IIR, FIR, DRC, MBDRC and TDFB controls."""
     out = []
-    for line in target.text(["amixer", "-c", str(card), "controls"]).splitlines():
+    for line in target.text(amixer(card, "controls")).splitlines():
         m = _CTL_RE.match(line.strip())
         if m and re.search(r"IIR|FIR|DRC|MBDRC|TDFB", m.group(2)):
             out.append((int(m.group(1)), m.group(2)))
@@ -124,8 +135,8 @@ def prep_passthrough(target: Target, card: int,
             lname = name.lower()
             if lname.endswith("switch") and re.search(r"drc|tdfb", lname):
                 out(f"  switch off  numid={numid}  {name}")
-                p = target.run(["amixer", "-q", "-c", str(card), "cset",
-                                f"iface=MIXER,name={name}", "off"], check=False)
+                p = target.run(amixer(card, "-q", "cset", f"iface=MIXER,name={name}", "off"),
+                               check=False)
                 if p.returncode:
                     out(f"    ...amixer failed (exit={p.returncode})")
                     errors.append(name)
@@ -217,8 +228,8 @@ def set_playback_drc(target: Target, card: int, on: bool,
     failed = []
     ctls = playback_controls(list_controls(target, card), endpoint, _is_drc_switch)
     for numid, name in ctls:
-        p = target.run(["amixer", "-q", "-c", str(card), "cset", f"iface=MIXER,name={name}",
-                        "on" if on else "off"], check=False)
+        p = target.run(amixer(card, "-q", "cset", f"iface=MIXER,name={name}",
+                               "on" if on else "off"), check=False)
         if p.returncode:
             log(f"  switch failed numid={numid}  {name} (exit={p.returncode})")
             failed.append(name)
@@ -236,7 +247,7 @@ def get_playback_drc(target: Target, card: int, endpoint: str = "speaker") -> Op
     for _numid, name in playback_controls(list_controls(target, card), endpoint,
                                           _is_drc_switch):
         # A failed read raises TargetError, the state is then unknown
-        text = target.text(["amixer", "-c", str(card), "cget", f"iface=MIXER,name={name}"])
+        text = target.text(amixer(card, "cget", f"iface=MIXER,name={name}"))
         m = re.search(r"^\s*: values=(\w+)", text, re.M)
         if m:
             state = bool(state) or m.group(1) == "on"

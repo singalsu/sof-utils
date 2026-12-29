@@ -419,6 +419,18 @@ class TestPrep(unittest.TestCase):
         self.assertEqual(t.ntemp, 4)
         self.assertEqual(t.files, {})
 
+    def test_amixer_uses_hw_device(self):
+        # amixer -c N opens sysdefault:N, which UCM may redirect to a remap
+        # plugin where elements cannot be looked up by name
+        t = FakeTarget()
+        prep.prep_passthrough(t, 1, log=lambda s: None)
+        prep.set_playback_drc(t, 1, True, log=lambda s: None)
+        prep.get_playback_drc(t, 1)
+        cmds = [c for c in t.cmds if c.startswith("amixer ")]
+        self.assertTrue(any(" cset " in c for c in cmds))
+        self.assertTrue(any(" cget " in c for c in cmds))
+        self.assertTrue(all(c.startswith("amixer -D hw:1 ") for c in cmds), cmds)
+
     def test_prep_failure_raises(self):
         t = FakeTarget(fail=[r"^sof-ctl .*Playback IIR Eq bytes -s"])
         with self.assertRaises(prep.PrepError) as cm:
