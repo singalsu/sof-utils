@@ -67,7 +67,7 @@ int tplg_token_get_uuid(void *elem, void *object, uint32_t offset,
 	struct snd_soc_tplg_vendor_uuid_elem *velem = elem;
 	uint8_t *dst = (uint8_t *)object + offset;
 
-	memcpy(dst, velem->uuid, UUID_SIZE);
+	memcpy(dst, velem->uuid, SOF_UUID_SIZE);
 
 	return 0;
 }

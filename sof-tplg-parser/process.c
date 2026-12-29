@@ -107,11 +107,11 @@ static int process_ipc3_build(struct tplg_context *ctx, void *_process)
 	/* configure asrc */
 	process->comp.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW;
 	process->comp.id = comp_id;
-	process->comp.hdr.size = sizeof(struct sof_ipc_comp_process) + UUID_SIZE;
+	process->comp.hdr.size = sizeof(struct sof_ipc_comp_process) + SOF_UUID_SIZE;
 	process->comp.type = process_get_type(process->type);
 	process->comp.pipeline_id = ctx->pipeline_id;
 	process->config.hdr.size = sizeof(struct sof_ipc_comp_config);
-	process->comp.ext_data_length = UUID_SIZE;
+	process->comp.ext_data_length = SOF_UUID_SIZE;
 
 	return 0;
 }
@@ -157,7 +157,7 @@ static int process_append_data3(void *_process_ipc,
 		return -EINVAL;
 	}
 	size = bytes_ctl->priv.size - sizeof(struct sof_abi_hdr);
-	ipc_size = sizeof(struct sof_ipc_comp_process) + UUID_SIZE +
+	ipc_size = sizeof(struct sof_ipc_comp_process) + SOF_UUID_SIZE +
 			process_ipc->size + size;
 
 	/* validate if everything will fit */
@@ -169,7 +169,7 @@ static int process_append_data3(void *_process_ipc,
 
 	/* Copy configuration data, need to strip ABI header*/
 	memcpy((char *)process_ipc + sizeof(struct sof_ipc_comp_process)
-	       + UUID_SIZE + process_ipc->size,
+	       + SOF_UUID_SIZE + process_ipc->size,
 	       (char *)priv_data->data + sizeof(struct sof_abi_hdr), size);
 	process_ipc->size += size;
 	return 0;

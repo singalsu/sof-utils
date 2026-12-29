@@ -57,10 +57,10 @@ static int pga_ipc3_build(struct tplg_context *ctx, void *_pga)
 	/* configure volume */
 	volume->comp.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW;
 	volume->comp.id = ctx->comp_id;
-	volume->comp.hdr.size = sizeof(struct sof_ipc_comp_volume) + UUID_SIZE;
+	volume->comp.hdr.size = sizeof(struct sof_ipc_comp_volume) + SOF_UUID_SIZE;
 	volume->comp.type = SOF_COMP_VOLUME;
 	volume->comp.pipeline_id = ctx->pipeline_id;
-	volume->comp.ext_data_length = UUID_SIZE;
+	volume->comp.ext_data_length = SOF_UUID_SIZE;
 	volume->config.hdr.size = sizeof(struct sof_ipc_comp_config);
 
 	/* Get control into ctl and priv_data */
@@ -129,7 +129,7 @@ static int pga_ipc4_build(struct tplg_context *ctx, void *_pga)
 
 static const struct sof_topology_module_desc pga_ipc[] = {
 	{3, pga_ipc3_tokens, ARRAY_SIZE(pga_ipc3_tokens),
-		pga_ipc3_build, sizeof(struct sof_ipc_comp_volume) + UUID_SIZE},
+		pga_ipc3_build, sizeof(struct sof_ipc_comp_volume) + SOF_UUID_SIZE},
 	{4, pga_ipc4_tokens, ARRAY_SIZE(pga_ipc4_tokens), pga_ipc4_build},
 };
 

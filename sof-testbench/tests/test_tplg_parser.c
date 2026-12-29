@@ -100,13 +100,13 @@ static void test_token_getters_and_parsers(void)
 	free(parsed_str);
 
 	memset(&uelem, 0, sizeof(uelem));
-	for (uint32_t i = 0; i < UUID_SIZE; i++)
+	for (uint32_t i = 0; i < SOF_UUID_SIZE; i++)
 		uelem.uuid[i] = (uint8_t)(0x10 + i);
 	ret = tplg_token_get_uuid(&uelem, &comp_info,
 				  offsetof(struct tplg_comp_info, uuid),
 				  sizeof(comp_info.uuid));
 	assert(ret == 0);
-	assert(memcmp(&comp_info.uuid, uelem.uuid, UUID_SIZE) == 0);
+	assert(memcmp(&comp_info.uuid, uelem.uuid, SOF_UUID_SIZE) == 0);
 
 	memset(buf, 0, sizeof(buf));
 	arr->type = SND_SOC_TPLG_TUPLE_TYPE_WORD;

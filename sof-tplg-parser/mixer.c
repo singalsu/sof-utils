@@ -35,10 +35,10 @@ static int mixer_ipc3_build(struct tplg_context *ctx, void *_mixer)
 	/* configure mixer */
 	mixer->comp.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW;
 	mixer->comp.id = comp_id;
-	mixer->comp.hdr.size = sizeof(struct sof_ipc_comp_mixer) + UUID_SIZE;
+	mixer->comp.hdr.size = sizeof(struct sof_ipc_comp_mixer) + SOF_UUID_SIZE;
 	mixer->comp.type = SOF_COMP_MIXER;
 	mixer->comp.pipeline_id = ctx->pipeline_id;
-	mixer->comp.ext_data_length = UUID_SIZE;
+	mixer->comp.ext_data_length = SOF_UUID_SIZE;
 	mixer->config.hdr.size = sizeof(struct sof_ipc_comp_config);
 
 	return 0;
@@ -51,7 +51,7 @@ static int mixer_ipc4_build(struct tplg_context *ctx, void *mixer)
 
 static const struct sof_topology_module_desc mixer_ipc[] = {
 	{3, mixer_ipc3_tokens, ARRAY_SIZE(mixer_ipc3_tokens),
-		mixer_ipc3_build, sizeof(struct sof_ipc_comp_mixer) + UUID_SIZE},
+		mixer_ipc3_build, sizeof(struct sof_ipc_comp_mixer) + SOF_UUID_SIZE},
 	{4, NULL, 0, mixer_ipc4_build},
 };
 

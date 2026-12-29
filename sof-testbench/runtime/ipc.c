@@ -234,7 +234,7 @@ static const struct comp_driver *tb_ipc_get_drv(const void *uuid)
 
 	SYS_DLIST_FOR_EACH_NODE(&drivers->list, clist) {
 		info = container_of(clist, struct comp_driver_info, list);
-		if (!memcmp(info->drv->uid, uuid, UUID_SIZE))
+		if (!memcmp(info->drv->uid, uuid, SOF_UUID_SIZE))
 			return info->drv;
 	}
 

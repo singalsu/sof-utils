@@ -45,10 +45,10 @@ static int src_ipc3_build(struct tplg_context *ctx, void *_src)
 	/* configure src */
 	src->comp.hdr.cmd = SOF_IPC_GLB_TPLG_MSG | SOF_IPC_TPLG_COMP_NEW;
 	src->comp.id = comp_id;
-	src->comp.hdr.size = sizeof(struct sof_ipc_comp_src) + UUID_SIZE;
+	src->comp.hdr.size = sizeof(struct sof_ipc_comp_src) + SOF_UUID_SIZE;
 	src->comp.type = SOF_COMP_SRC;
 	src->comp.pipeline_id = ctx->pipeline_id;
-	src->comp.ext_data_length = UUID_SIZE;
+	src->comp.ext_data_length = SOF_UUID_SIZE;
 	src->config.hdr.size = sizeof(struct sof_ipc_comp_config);
 
 	return 0;
@@ -73,7 +73,7 @@ static int src_ipc4_build(struct tplg_context *ctx, void *src)
 
 static const struct sof_topology_module_desc src_ipc[] = {
 	{3, src_ipc3_tokens, ARRAY_SIZE(src_ipc3_tokens),
-		src_ipc3_build, sizeof(struct sof_ipc_comp_src) + UUID_SIZE},
+		src_ipc3_build, sizeof(struct sof_ipc_comp_src) + SOF_UUID_SIZE},
 	{4, src_ipc4_tokens, ARRAY_SIZE(src_ipc4_tokens), src_ipc4_build},
 };
 
