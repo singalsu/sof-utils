@@ -37,7 +37,11 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", default="ucm2_blobs_sof",
                    help="output directory for the UCM2 blobs tree (default: ucm2_blobs_sof)")
     p.add_argument("--n-bq", type=int, default=3,
-                   help="number of fitted IIR biquads, plus the HP2 (default: 3)")
+                   help="number of fitted IIR biquads, plus the HP2, 0 for the HP2 only "
+                        "(default: 3)")
+    p.add_argument("--fir-length", type=int, default=63, metavar="N",
+                   help="FIR taps, odd and at least 15, 0 for a pass-through FIR "
+                        "(default: 63)")
     p.add_argument("--highpass", type=float, default=80.0, metavar="HZ",
                    help="fixed IIR high-pass and target high-pass frequency (default: 80)")
     p.add_argument("--headroom", type=float, default=1.0, metavar="DB",
@@ -164,7 +168,7 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
 
 def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     """Design the EQ and write the blobs."""
-    from .generate import generate
+    from .generate import FirOptions, generate
     from .ucm_conf import install_hint
 
     if not args.vendor or not args.product:
@@ -172,10 +176,17 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
         return 2
     opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
+    if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):
+        print("The FIR length must be odd and at least 15, or 0 for no FIR", file=sys.stderr)
+        return 2
+    if args.n_bq < 0:
+        print("The number of fitted biquads must not be negative", file=sys.stderr)
+        return 2
+    fir = FirOptions(length=args.fir_length)
     if args.tarball:
-        return _design_tarball(args, meas, plot_dir, opt)
+        return _design_tarball(args, meas, plot_dir, opt, fir)
     res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,
-                   blob_root=args.blob_root, headroom_db=args.headroom)
+                   blob_root=args.blob_root, headroom_db=args.headroom, fir_opt=fir)
     if plot_dir:
         from .plot import design_specs
         os.makedirs(plot_dir, exist_ok=True)
@@ -188,7 +199,7 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
 
 
 def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
-                    opt: LevySmOptions) -> int:
+                    opt: LevySmOptions, fir) -> int:
     """Design the EQ and export it as a UCM2 tarball, as Export UCM of the
     user interface."""
     from .generate import (clip_summary, design_blobs, export_ucm_tarball, load_measurement,
@@ -200,7 +211,7 @@ def _design_tarball(args, meas: List[str], plot_dir: Optional[str],
     validate_dmi_field("sys_vendor", args.vendor)
     validate_dmi_field("product_name", args.product)
     validate_endpoint(args.endpoint)
-    res = design_blobs(load_measurement(meas), opt, headroom_db=args.headroom)
+    res = design_blobs(load_measurement(meas), opt, fir, headroom_db=args.headroom)
     files = export_ucm_tarball(res, args.vendor, args.product, args.endpoint, args.out,
                                Target(args.ssh), blob_root=args.blob_root, plot_dir=plot_dir)
     for fn in files:

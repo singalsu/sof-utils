@@ -90,12 +90,34 @@ class TestGui(unittest.TestCase):
         self.assertFalse(self.win.export_btn.get_sensitive())
         self.assertFalse(self.win.measure_btn.get_sensitive())
 
+    def test_highpass_only_design(self):
+        w = self.win
+        w.nbq_spin.set_value(0)
+        w.firlen_spin.set_value(0)
+        self.assertEqual(w.firlen_spin.get_value_as_int(), 0)
+        w.on_design()
+        self.assertTrue(self._wait(lambda: not w.busy and w.design is not None))
+        self.assertEqual(len(w.design.eq.iir_extra_zpk[1]), 0)
+        self.assertFalse(w.design.eq.enable_fir)
+        buf = w.summary_view.get_buffer()
+        text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        self.assertIn("IIR: HP2 80 Hz only, no fitted biquads", text)
+        self.assertIn("FIR: pass-through", text)
+        # A flat EQ above the high-pass, as heard and at 1 kHz
+        self.assertAlmostEqual(w.design.loudness_db, w.design.gain_1k_db, delta=0.5)
+        # The FIR length steps between 0 and the shortest FIR
+        w.firlen_spin.set_value(1)
+        self.assertEqual(w.firlen_spin.get_value_as_int(), 15)
+        w.firlen_spin.set_value(13)
+        self.assertEqual(w.firlen_spin.get_value_as_int(), 0)
+
     def test_average_of_measurements(self):
         import numpy as np
         with tempfile.TemporaryDirectory() as d:
             # A second measurement 6 dB higher above 2 kHz
-            rows = [r.replace(",", " ").split() for r in open(MEAS)
-                    if r.strip() and not r.startswith(("#", "%"))]
+            with open(MEAS) as fh:
+                rows = [r.replace(",", " ").split() for r in fh
+                        if r.strip() and not r.startswith(("#", "%"))]
             path = os.path.join(d, "second.txt")
             with open(path, "w") as fh:
                 for r in rows:

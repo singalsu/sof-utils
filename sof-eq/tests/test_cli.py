@@ -128,6 +128,22 @@ class TestCli(unittest.TestCase):
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
 
 
+    def test_design_highpass_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                           "--n-bq", "0", "--fir-length", "0",
+                           os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertIn(rc, (0, 1))
+            self.assertIn("FIR: pass-through, the FIR length is 0", out.getvalue())
+            self.assertIn("loudness change", out.getvalue())
+            with contextlib.redirect_stderr(io.StringIO()) as err:
+                rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                           "--fir-length", "16", os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertEqual(rc, 2)
+            self.assertIn("odd and at least 15", err.getvalue())
+
     def test_design_tarball_command(self):
         import tarfile
         with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as root:
