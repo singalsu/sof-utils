@@ -144,8 +144,7 @@ class TestDesign(unittest.TestCase):
         self.assertFalse(prop.recommended.bands[0].enabled)
         self.assertIn("needs no limiting", "\n".join(dd.report(prop)))
         # The default boost compresses to keep the full scale output at 0 dBFS
-        self.assertEqual(dd.DEFAULT_BOOST_DB, 10.0)
-        d = dd.propose(res, dd.DesignOptions(**SINE), bands=1).recommended
+        d = dd.propose(res, dd.DesignOptions(**SINE, boost_db=10.0), bands=1).recommended
         c = d.bands[0].coefs()
         self.assertAlmostEqual(c.output_db(-60.0), -50.0, places=3)
         self.assertLessEqual(c.output_db(0.0), 1e-4)
@@ -202,17 +201,32 @@ class TestProgrammeInput(unittest.TestCase):
 
     def test_gain_reduction_limit_lowers_the_boost(self):
         res = limits_result({f: -27.0 for f in self.BASS})
-        d = dd.propose(res, dd.DesignOptions(boost_db=10.0), bands=1).recommended
-        self.assertLessEqual(d.max_reduction_db, dd.DEFAULT_MAX_REDUCTION_DB + 0.1)
+        d = dd.propose(res, dd.DesignOptions(boost_db=10.0, max_reduction_db=18.0),
+                       bands=1).recommended
+        self.assertLessEqual(d.max_reduction_db, 18.1)
         self.assertLess(d.boost_db, 10.0)
         self.assertEqual(d.boost_wanted_db, 10.0)
         self.assertIn("the boost is lowered from +10.0 dB", "\n".join(dd.describe(d)))
         # The output limit is the same, the boost only is lower
         free = dd.propose(res, dd.DesignOptions(boost_db=10.0, max_reduction_db=0.0),
                           bands=1).recommended
-        self.assertGreater(free.max_reduction_db, dd.DEFAULT_MAX_REDUCTION_DB + 1.0)
+        self.assertGreater(free.max_reduction_db, 19.0)
         self.assertEqual(free.boost_db, 10.0)
         self.assertAlmostEqual(self.full_scale_gain(d), self.full_scale_gain(free), delta=0.2)
+        # A limit that the boost cannot keep is told
+        tight = dd.propose(res, dd.DesignOptions(boost_db=10.0, max_reduction_db=8.0),
+                           bands=1).recommended
+        self.assertEqual(tight.boost_db, 0.0)
+        self.assertIn("over the 8 dB limit even without a boost", "\n".join(dd.describe(tight)))
+
+    def test_volume_presets(self):
+        # Light compression for a volume after the DRC, more boost and
+        # compression at full scale for a volume before it
+        self.assertEqual(dd.DEFAULT_VOLUME, "hw")
+        hw, sw = dd.VOLUME_PRESETS["hw"], dd.VOLUME_PRESETS["sw"]
+        self.assertLess(hw[0], sw[0])
+        self.assertLess(hw[1], sw[1])
+        self.assertEqual((dd.DEFAULT_BOOST_DB, dd.DEFAULT_MAX_REDUCTION_DB), hw)
 
 
 class TestCli(unittest.TestCase):

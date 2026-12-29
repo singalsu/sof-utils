@@ -382,6 +382,7 @@ class ThdResult:
     warnings: List[str] = field(default_factory=list)
     vendor: str = ""            # DMI sys_vendor and product_name of the device
     product: str = ""
+    volume: str = ""            # speaker volume control, "hw" after or "sw" before the DRC
 
     def point(self, freq: float, level_db: float) -> Optional[ThdPoint]:
         for pt in self.points:
@@ -690,18 +691,25 @@ def measure_device(target: Target, cfg: ThdConfig, endpoint: str = "speaker",
     fails, the limits would include the DSP processing, and ThdError if
     the speaker is not given as hw:C,D for the volume."""
     from . import prep
-    from .devices import card_of
+    from .devices import card_of, volume_kind
     from .volume import MaxVolume
 
     if do_prep:
         prep.prep_devices(target, [cfg.speaker], log=log, playback_only=True)
-    if not max_volume:
-        return measure_thd(target, cfg, log)
     card = card_of(cfg.speaker)
-    if card is None:
-        raise ThdError(f"Cannot set the volume of {cfg.speaker}, give the PCM as hw:C,D")
-    with MaxVolume(target, card, endpoint, log=log):
-        return measure_thd(target, cfg, log)
+    if not max_volume:
+        res = measure_thd(target, cfg, log)
+    else:
+        if card is None:
+            raise ThdError(f"Cannot set the volume of {cfg.speaker}, give the PCM as hw:C,D")
+        with MaxVolume(target, card, endpoint, log=log):
+            res = measure_thd(target, cfg, log)
+    # The volume control of the speaker sets the DRC design defaults
+    if card is not None:
+        res.volume = volume_kind(target, card, endpoint)
+        if res.volume:
+            log(f"Speaker volume control: {VOLUME_NAMES[res.volume]}")
+    return res
 
 
 def _probe_buzz(res: ThdResult, pts: List[ThdPoint], probing: Dict[float, List[ThdPoint]],
@@ -783,6 +791,10 @@ def _fmt(v: float, nd: int = 3) -> str:
     return "" if v is None or not math.isfinite(v) else f"{v:.{nd}f}"
 
 
+VOLUME_NAMES = {"hw": "hardware, a codec or amplifier gain after the DRC",
+                "sw": "software, the PipeWire volume or a DSP gain before the DRC"}
+
+
 def write_csv(path: str, res: ThdResult) -> None:
     """Write the measured points. Comment lines before the header carry the
     threshold, metric, noise level and levels."""
@@ -793,6 +805,8 @@ def write_csv(path: str, res: ThdResult) -> None:
         fh.write("# levels_dbfs=" + ",".join(f"{v:g}" for v in res.levels_db) + "\n")
         if res.vendor or res.product:
             fh.write(f"# vendor: {res.vendor}\n# product: {res.product}\n")
+        if res.volume:
+            fh.write(f"# volume_control={res.volume}\n")
         for w in res.warnings:
             fh.write(f"# warning: {w}\n")
         wr = csv.writer(fh)
@@ -845,7 +859,8 @@ def read_csv(path: str) -> ThdResult:
         sorted({p.level_db for p in rows})
     res = ThdResult(freqs, levels, float(meta.get("threshold_pct", DEFAULT_THRESHOLD_PCT)),
                     meta.get("metric", "thdn"), rows, warnings=warnings,
-                    vendor=meta.get("vendor", ""), product=meta.get("product", ""))
+                    vendor=meta.get("vendor", ""), product=meta.get("product", ""),
+                    volume=meta.get("volume_control", ""))
     nd = meta.get("noise_dbfs", "")
     res.noise_db = float(nd) if nd else math.nan
     return res

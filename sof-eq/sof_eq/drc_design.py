@@ -37,7 +37,6 @@ FS = 48000
 DEFAULT_MARGIN_DB = 1.0
 DEFAULT_KNEE_DB = 10.0
 DEFAULT_RATIO = 10.0
-DEFAULT_BOOST_DB = 10.0
 DEFAULT_BAND_TOL_DB = 1.0
 MIN_XOVER_RATIO = 2.0       # crossovers at least an octave apart
 XOVER_STEP = 2 ** (1 / 6)   # crossover search step
@@ -54,7 +53,18 @@ RELEASE_ZONE = (0.09, 0.16, 0.42, 0.98)
 # sine at each frequency through the EQ, the strict worst case
 INPUT_MODELS = ("programme", "sine")
 DEFAULT_INPUT = "programme"
-DEFAULT_MAX_REDUCTION_DB = 18.0  # the boost is lowered to keep the gain reduction under it
+# The defaults of the boost and the gain reduction limit at full scale
+# (the boost is lowered to keep it) by the speaker volume control. "hw",
+# a codec or amplifier gain after the DRC: the DRC input is the full
+# scale programme at every volume and all compression is heard, so the
+# DRC compresses lightly. "sw", the PipeWire software volume or a DSP
+# gain before the DRC: at the usual volumes the input is under the
+# thresholds and the boost makes quiet content louder, the compression
+# only works at a high volume. Like the default SOF UCM DRC.
+VOLUME_KINDS = ("hw", "sw")
+VOLUME_PRESETS = {"hw": (6.0, 12.0), "sw": (14.0, 24.0)}
+DEFAULT_VOLUME = "hw"
+DEFAULT_BOOST_DB, DEFAULT_MAX_REDUCTION_DB = VOLUME_PRESETS[DEFAULT_VOLUME]
 PROG_T_S = 4.0              # programme signal length of the input model
 PROG_CREST = 3.0            # its crest factor, as the EQ level setting
 PEAK_PERCENTILE = 99.9      # the peak of a band of the programme signal
@@ -331,6 +341,7 @@ class Design:
     reductions_db: List[float] = field(default_factory=list)  # band gain reduction, full scale
     input_model: str = DEFAULT_INPUT
     boost_wanted_db: float = math.nan     # the boost before the gain reduction limit
+    reduction_limit_db: float = 0.0       # the gain reduction limit, 0 for none
 
     @property
     def max_reduction_db(self) -> float:
@@ -623,6 +634,7 @@ def design_bands(crossovers: Sequence[float], g: np.ndarray, a: np.ndarray,
             d = _design_bands(crossovers, g, a, opt, max(d.boost_db - excess, 0.0),
                               max_iter, notches)
     d.boost_wanted_db = boost
+    d.reduction_limit_db = opt.max_reduction_db
     return d
 
 
@@ -938,6 +950,9 @@ def describe(design: Design) -> List[str]:
     if math.isfinite(design.boost_wanted_db) and design.boost_wanted_db > design.boost_db + 0.05:
         lines.append(f"  the boost is lowered from {design.boost_wanted_db:+.1f} dB to keep the "
                      "gain reduction at full scale in the limit")
+    if 0 < design.reduction_limit_db < design.max_reduction_db - 0.1:
+        lines.append(f"  the gain reduction at full scale is over the {design.reduction_limit_db:g}"
+                     " dB limit even without a boost, the limits need it")
     what = ("the programme signal through the EQ at full scale"
             if design.input_model == "programme" else "a full scale sine through the EQ")
     lines.append(f"  input: {what}, gain reduction at full scale "

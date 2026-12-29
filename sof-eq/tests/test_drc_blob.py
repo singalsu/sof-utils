@@ -313,7 +313,7 @@ class TestEq(unittest.TestCase):
     def test_design_with_eq(self):
         import numpy as np
         opt = dd.DesignOptions(eq_loss_db=6.0, eq_f=[20.0, 20000.0], eq_db=[-6.0, -6.0],
-                               input_model="sine", max_reduction_db=0.0)
+                               boost_db=10.0, input_model="sine", max_reduction_db=0.0)
         self.assertAlmostEqual(opt.total_boost_db, 16.0)
         np.testing.assert_allclose(opt.input_db([100.0, 1000.0]), [-6.0, -6.0])
         # An EQ boost does not raise the DRC input over full scale
@@ -333,6 +333,24 @@ class TestEq(unittest.TestCase):
         mags = dd.band_mags(d.f, d.crossovers)
         np.testing.assert_allclose(dd.predict_output(d.bands, mags, d.input_db), d.output_db)
 
+    def test_cli_volume_presets(self):
+        res = bass_limited()
+        with tempfile.TemporaryDirectory() as d:
+            csv = thd.save_result(res, d, "x")[0]
+            res.volume = "sw"
+            csv_sw = thd.save_result(res, d, "y")[0]
+            for argv, want in (([csv], "(not in the measurement, the default), boost +6 dB, "
+                                       "max reduction 12 dB"),
+                               ([csv_sw], "software, the PipeWire volume or a DSP gain before "
+                                          "the DRC (from the measurement), boost +14 dB, "
+                                          "max reduction 24 dB"),
+                               ([csv_sw, "--volume", "hw"], "(--volume), boost +6 dB"),
+                               ([csv_sw, "--boost", "9"], "boost +9 dB, max reduction 24 dB")):
+                with contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(main(["drc"] + argv + ["--no-blobs", "--no-eq",
+                                                            "--bands", "1"]), 0)
+                self.assertIn(want, out.getvalue())
+
     def test_cli_finds_eq(self):
         with tempfile.TemporaryDirectory() as d:
             csv = thd.save_result(bass_limited(), d, "x")[0]
@@ -340,7 +358,8 @@ class TestEq(unittest.TestCase):
             write_eq(out_dir, "speaker_acme_laptop_1")
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main(["drc", csv, "--out", out_dir, "--no-blobs",
-                                       "--input", "sine", "--max-reduction", "0"]), 0)
+                                       "--input", "sine", "--max-reduction", "0",
+                                       "--boost", "10"]), 0)
             self.assertIn("programme level loss 6.0 dB", out.getvalue())
             self.assertIn("boost +16.0 dB (+10.0 dB over the level without the EQ",
                           out.getvalue())

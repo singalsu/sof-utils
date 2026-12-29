@@ -27,6 +27,7 @@ DRC_PLOT_TABS = [("map", "Heat map"), ("distortion", "Distortion"), ("limit", "L
                  ("curves", "Static curves")]
 BAND_CHOICES = ["Recommend", "1 (DRC)", "2", "3", "4"]
 INPUT_CHOICES = ["Programme signal", "Full scale sine"]    # dd.INPUT_MODELS
+VOLUME_CHOICES = ["Hardware, after DRC", "Software, before DRC"]    # dd.VOLUME_KINDS
 
 
 class DrcPage:
@@ -100,6 +101,16 @@ class DrcPage:
         r = self._grid_row(grid, r, "Bands", self.drc_bands_dd)
         self.drc_margin_spin = _spin(0, 12, 0.5, o.margin_db, digits=1)
         r = self._grid_row(grid, r, "Margin (dB)", self.drc_margin_spin)
+        self.drc_volume_dd = Gtk.DropDown.new_from_strings(VOLUME_CHOICES)
+        self.drc_volume_dd.set_selected(dd.VOLUME_KINDS.index(dd.DEFAULT_VOLUME))
+        self.drc_volume_dd.set_tooltip_text(
+            "The speaker volume control, sets the boost and the max reduction. Hardware: a "
+            "codec or amplifier gain after the DRC, the DRC compresses at every volume, so "
+            "lightly. Software: the PipeWire volume or a DSP gain before the DRC, the boost "
+            "lifts quiet content and the compression works at a high volume. Set from the "
+            "measurement")
+        self.drc_volume_dd.connect("notify::selected", self._on_drc_volume)
+        r = self._grid_row(grid, r, "Volume control", self.drc_volume_dd)
         self.drc_boost_spin = _spin(0, 30, 1, o.boost_db, digits=1)
         self.drc_boost_spin.set_tooltip_text("Gain of the signals under the thresholds, the "
                                              "EQ level loss is added to it")
@@ -214,6 +225,12 @@ class DrcPage:
                 self.load_thd(f.get_path())
         dlg.open(self, None, done)
 
+    def _on_drc_volume(self, *_a) -> None:
+        """Set the boost and the max reduction of the volume control."""
+        boost, max_red = dd.VOLUME_PRESETS[dd.VOLUME_KINDS[self.drc_volume_dd.get_selected()]]
+        self.drc_boost_spin.set_value(boost)
+        self.drc_maxred_spin.set_value(max_red)
+
     def load_thd(self, path: str) -> None:
         """Load a thd-<id>.csv measurement and propose the DRC."""
         if not path:
@@ -244,6 +261,13 @@ class DrcPage:
             self.vendor_entry.set_text(res.vendor)
         if res.product and not self.product_entry.get_text().strip():
             self.product_entry.set_text(res.product)
+        # The volume control of the measured device sets the defaults
+        if res.volume in dd.VOLUME_KINDS:
+            i = dd.VOLUME_KINDS.index(res.volume)
+            if self.drc_volume_dd.get_selected() != i:
+                self.drc_volume_dd.set_selected(i)
+            else:
+                self._on_drc_volume()
         self._set_drc_summary("\n".join(self._thd_summary()))
         self._update_buttons()
 
@@ -376,7 +400,8 @@ class DrcPage:
                 self.drc_eq_fir_entry.get_text().strip(),
                 id(self.design) if self.design is not None else None,
                 dd.INPUT_MODELS[self.drc_input_dd.get_selected()],
-                self.drc_maxred_spin.get_value())
+                self.drc_maxred_spin.get_value(),
+                dd.VOLUME_KINDS[self.drc_volume_dd.get_selected()])
 
     def _find_drc_eq(self, opts) -> Optional[drc_eq.EqInfo]:
         """The EQ in front of the DRC: the blob files, else the EQ page
@@ -429,7 +454,8 @@ class DrcPage:
             if prop.recommended is None or prop.recommended.num_bands == 1:
                 self.drc_plots["bands"].set_spec(None)
             self.drc_notebook.set_current_page(3)
-            lines = []
+            src = "from the measurement" if res.volume == opts[13] else "chosen"
+            lines = [f"Volume control: {thd.VOLUME_NAMES[opts[13]]} ({src})"]
             if eq is not None:
                 lines += [f"EQ: {', '.join(eq.paths)}",
                           f"  {eq.loss_kind} loss {eq.loss_db:.1f} dB, added to the boost", ""]

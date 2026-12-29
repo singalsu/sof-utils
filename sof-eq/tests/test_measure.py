@@ -348,6 +348,75 @@ class TestDmi(unittest.TestCase):
                              ("Intel Corporation", "Panther Lake Client Platform"))
 
 
+UCM_HDA = """Verb.HiFi {
+	Device.Speaker {
+		Comment Speaker
+		Values {
+			PlaybackMasterElem Master
+			PlaybackMixerElem Speaker
+			PlaybackPCM "_ucm0001.hw:sofhdadsp"
+			PlaybackVolume "Speaker Playback Volume"
+		}
+	}
+	Device.Headphones {
+		Values {
+			PlaybackPCM "_ucm0001.hw:sofhdadsp"
+		}
+	}
+}
+"""
+UCM_SDW = """Verb.HiFi {
+	Device.Speaker {
+		Comment Speaker
+		Values {
+			PlaybackCTL "_ucm0001.hw:sofsoundwire"
+			PlaybackPCM "_ucm0001.hw:sofsoundwire,2"
+		}
+	}
+	Device.Headphones {
+		Values {
+			PlaybackMixerElem "rt713 FU05"
+		}
+	}
+}
+"""
+
+
+class TestVolumeKind(unittest.TestCase):
+    def test_codec_volume_is_after_the_drc(self):
+        self.assertEqual(devices.parse_ucm_volume(UCM_HDA), "hw")
+
+    def test_no_mixer_element_is_the_software_volume(self):
+        # The headphone mixer element of another device does not count
+        self.assertEqual(devices.parse_ucm_volume(UCM_SDW), "sw")
+        self.assertEqual(devices.parse_ucm_volume(UCM_SDW, "headphones"), "hw")
+
+    def test_sof_gain_is_before_the_drc(self):
+        text = UCM_SDW.replace("PlaybackCTL", 'PlaybackVolume "Pre Mixer Speaker Playback '
+                               'Volume"\n\t\t\tPlaybackCTL', 1)
+        self.assertEqual(devices.parse_ucm_volume(text), "sw")
+        text = text.replace("PlaybackCTL", "PlaybackMixerElem Speaker\n\t\t\tPlaybackCTL", 1)
+        self.assertEqual(devices.parse_ucm_volume(text), "hw")
+
+    def test_unknown_device(self):
+        self.assertEqual(devices.parse_ucm_volume(UCM_HDA, "earpiece"), "")
+        self.assertEqual(devices.parse_ucm_volume(""), "")
+
+    def test_system_configuration_is_tried(self):
+        calls = []
+
+        def run(cmd, check=True):
+            calls.append(cmd)
+            if cmd[0] == "env":
+                return subprocess.CompletedProcess(cmd, 0, UCM_SDW.encode(), b"")
+            return subprocess.CompletedProcess(cmd, 1, b"", b"no ucm.conf")
+        t = Target()
+        with mock.patch.object(t, "run", side_effect=run):
+            self.assertEqual(devices.volume_kind(t, 0), "sw")
+        self.assertEqual(calls[0], ["alsaucm", "-c", "hw:0", "dump", "text"])
+        self.assertEqual(calls[1][1], "ALSA_CONFIG_UCM2=/usr/share/alsa/ucm2")
+
+
 class TestDevices(unittest.TestCase):
     def test_pick_speaker(self):
         spk = devices.pick_speaker(devices.parse_pcm_list(APLAY_L))

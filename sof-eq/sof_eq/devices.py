@@ -226,3 +226,64 @@ def detect(target: Target, speaker: Optional[str] = None, mic: Optional[str] = N
     if probe and d.mic_hw:
         d.rec_format, d.mic_channels = probe_capture(target, d.mic_hw)
     return d
+
+
+# The volume control of the speaker in the UCM2 configuration: PipeWire
+# uses the mixer elements of the device as its hardware volume, else it
+# scales the samples in software before SOF.
+UCM_VOLUME_KEYS = ("PlaybackMixerElem", "PlaybackMasterElem", "PlaybackVolume")
+# SOF gain controls of the playback pipeline, before the EQ and the DRC
+SOF_GAIN_RE = re.compile(r"\b(Pre|Post) Mixer\b")
+UCM_SYSTEM_DIR = "/usr/share/alsa/ucm2"
+
+
+def parse_ucm_volume(text: str, endpoint: str = "speaker") -> str:
+    """The speaker volume control of an ``alsaucm dump text`` output:
+    "hw" if the volume is a codec or amplifier gain after the DSP, "sw"
+    if it is before the DRC, the PipeWire software volume without mixer
+    elements or a SOF gain, "" if the device is not found."""
+    name = endpoint.lower()
+    depth = 0
+    in_dev = False
+    elems: List[str] = []
+    found = False
+    for line in text.splitlines():
+        s = line.strip()
+        m = re.match(r"Device\.(\S+)\s*\{", s)
+        if m and not in_dev:
+            in_dev = m.group(1).lower() == name
+            found = found or in_dev
+            depth = 1 if in_dev else 0
+            continue
+        if not in_dev:
+            continue
+        depth += s.count("{") - s.count("}")
+        if depth <= 0:
+            in_dev = False
+            continue
+        m = re.match(r"(\w+)\s+(.*)$", s)
+        if m and m.group(1) in UCM_VOLUME_KEYS:
+            elems.append(m.group(2).strip().strip('"'))
+    if not found:
+        return ""
+    if elems and not all(SOF_GAIN_RE.search(e) for e in elems):
+        return "hw"
+    return "sw"
+
+
+def volume_kind(target: Target, card: int, endpoint: str = "speaker") -> str:
+    """The speaker volume control of ``card`` from its UCM2 configuration,
+    see :func:`parse_ucm_volume`, "" if it cannot be read. A custom
+    alsa-lib may look for the configuration elsewhere, the system one is
+    tried after it."""
+    for env in ([], ["env", f"ALSA_CONFIG_UCM2={UCM_SYSTEM_DIR}"]):
+        try:
+            p = target.run(env + ["alsaucm", "-c", f"hw:{card}", "dump", "text"],
+                           check=False)
+        except TargetError:
+            return ""
+        if p.returncode == 0:
+            kind = parse_ucm_volume(p.stdout.decode(errors="replace"), endpoint)
+            if kind:
+                return kind
+    return ""

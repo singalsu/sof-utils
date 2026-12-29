@@ -371,11 +371,15 @@ class TestSweep(unittest.TestCase):
                             simulate=True)
         res = thd.measure_thd(Target(), cfg, log=lambda s: None)
         res.warnings.append("example warning")
+        res.volume = "sw"
         with tempfile.TemporaryDirectory() as d:
             paths = thd.save_result(res, d, "x")
             back = thd.read_csv(paths[0])
             with open(paths[1]) as fh:
                 self.assertIn("freq_hz,limit_dbfs", fh.read())
+            res.volume = ""
+            self.assertEqual(thd.read_csv(thd.save_result(res, d, "z")[0]).volume, "")
+        self.assertEqual(back.volume, "sw")
         self.assertEqual(back.freqs, res.freqs)
         self.assertEqual(back.levels_db, res.levels_db)
         self.assertEqual(back.warnings, ["example warning"])

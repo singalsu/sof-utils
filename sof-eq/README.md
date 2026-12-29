@@ -135,8 +135,8 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   The DRC page, selected in the header bar, runs the distortion sweep
   below after a confirmation, or loads a `thd-<id>.csv` measurement, and
   shows the heat map, distortion and limit plots. It proposes the DRC
-  and multiband DRC with the band count, margin, boost, knee, ratio,
-  ignore and notch options of the `drc` command, designed with the EQ of
+  and multiband DRC with the volume control, band count, margin, boost,
+  knee, ratio, ignore and notch options of the `drc` command, designed with the EQ of
   the EQ page or of given blob files. The proposal can be written to the
   speaker card for listening, and exported as the DRC UCM2 tarball,
   merged with an EQ tarball exported into the same folder.
@@ -162,7 +162,9 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   Playback Volume`, are set to the maximum and restored afterwards
   (`--no-volume` keeps them), so the limits are in the dBFS scale of the
   DRC output. Other playback volumes that are not at the maximum, e.g. of
-  a smart amplifier, are reported. The result is the highest level of
+  a smart amplifier, are reported. The speaker volume control of the UCM2
+  configuration (`alsaucm dump text`) is stored in the result for the DRC
+  design, see below. The result is the highest level of
   each frequency under the threshold, interpolated between the last
   passed and the first failed level, written to `thd-<id>.csv` (every
   frequency and level with the harmonics), `thd-<id>-limits.csv` and
@@ -182,8 +184,8 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   make-up gain are computed as in the SOF Octave tool `sof_drc_gen_coefs.m`
   and the crossover bands are the LR4 filters of the firmware, the band
   outputs are summed in magnitude. The post gain of each band is set so
-  that the signals under the thresholds get the same gain in every band, 10
-  dB by default (`--boost`), so quiet content keeps its tonal balance and
+  that the signals under the thresholds get the same gain in every band
+  (`--boost`, the default is by the volume control below), so quiet content keeps its tonal balance and
   gets louder, e.g. the dialogue of a movie on small speakers, while the
   loud content is compressed under the limits. `--boost 0` only limits the
   loud content. The threshold of each band is solved for the full scale
@@ -214,11 +216,29 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   frequency, the band detector at the full scale of each frequency, which
   needs much more compression: music never has full scale at every
   frequency at once, and a DRC designed for that is quiet and pumps
-  audibly. The gain reduction at full scale input is limited to 18 dB
-  (`--max-reduction`, 0 for no limit), as in the default SOF UCM DRC:
-  where the limits and the boost need more, the boost is lowered by the
-  excess and the summary tells how much. The user interface has the same
-  options as Design input and Max reduction.
+  audibly. The gain reduction at full scale input is limited
+  (`--max-reduction`, 0 for no limit): where the limits and the boost
+  need more, the boost is lowered by the excess and the summary tells how
+  much, or that the limits need more even without a boost. The user
+  interface has the same options as Design input and Max reduction.
+
+- **Volume control**: the boost and the gain reduction limit defaults
+  depend on where the speaker volume is (`--volume`, by default from the
+  measurement). A UCM2 speaker device with a `PlaybackMixerElem`,
+  `PlaybackMasterElem` or `PlaybackVolume` of the codec or amplifier, e.g.
+  HDA laptops, is a hardware volume after the DRC (`hw`): the DRC input is
+  the full scale programme at every volume and all compression is heard,
+  so the DRC compresses lightly, boost 6 dB and at most 12 dB of gain
+  reduction. Without such elements, e.g. SoundWire laptops with rt1316
+  amplifiers, PipeWire scales the samples in software before SOF, or a
+  SOF gain (`Pre Mixer`, `Post Mixer`) is the volume before the DRC
+  (`sw`): at the usual volumes the DRC input is under the thresholds and
+  the boost makes quiet content louder, the compression only works at a
+  high volume, so boost 14 dB and at most 24 dB of gain reduction, as the
+  default SOF UCM DRC. A measurement without the volume control is
+  designed as `hw`. `--boost` and `--max-reduction` override the defaults,
+  and on the DRC page the Volume control choice sets the Boost and Max
+  reduction fields.
 
 - **Frequency range and notches**: the response of the speaker and the
   microphone at each frequency comes from the `thd` measurement, the
@@ -318,6 +338,7 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
 ./sof-eq drc sof_eq_data/thd-<id>.csv --plots sof_eq_data
 ./sof-eq drc sof_eq_data/thd-<id>.csv --bands 3 --boost 6
 ./sof-eq drc sof_eq_data/thd-<id>.csv --input sine --max-reduction 0
+./sof-eq drc sof_eq_data/thd-<id>.csv --volume sw
 
 # Listen to the proposal on the device, then export the blobs as a
 # tarball next to the EQ tarball of the same --out folder:

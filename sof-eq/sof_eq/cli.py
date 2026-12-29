@@ -139,10 +139,17 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--margin", type=float, default=dd.DEFAULT_MARGIN_DB, metavar="DB",
                    help=f"output margin under the distortion limits (default: "
                         f"{dd.DEFAULT_MARGIN_DB:g})")
-    p.add_argument("--boost", type=float, default=dd.DEFAULT_BOOST_DB, metavar="DB",
+    p.add_argument("--volume", choices=("auto",) + dd.VOLUME_KINDS, default="auto",
+                   help="speaker volume control, sets the boost and the max reduction "
+                        "defaults: hw, a codec or amplifier gain after the DRC, light "
+                        "compression; sw, the PipeWire software volume or a DSP gain before "
+                        "the DRC, more boost and compression at full scale; auto, from the "
+                        f"measurement, else {dd.DEFAULT_VOLUME} (default: auto)")
+    p.add_argument("--boost", type=float, default=None, metavar="DB",
                    help="gain of the signals under the thresholds over their level without "
                         "the EQ, the same in all bands, the EQ level loss is added to it "
-                        f"(default: {dd.DEFAULT_BOOST_DB:g})")
+                        f"(default: hw {dd.VOLUME_PRESETS['hw'][0]:g}, "
+                        f"sw {dd.VOLUME_PRESETS['sw'][0]:g})")
     p.add_argument("--knee", type=float, default=dd.DEFAULT_KNEE_DB, metavar="DB",
                    help=f"DRC knee width (default: {dd.DEFAULT_KNEE_DB:g})")
     p.add_argument("--ratio", type=float, default=dd.DEFAULT_RATIO,
@@ -168,11 +175,11 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                    help="DRC input of the design: the programme signal through the EQ at "
                         "full scale, or a full scale sine at each frequency, the strict worst "
                         f"case (default: {dd.DEFAULT_INPUT})")
-    p.add_argument("--max-reduction", type=float, default=dd.DEFAULT_MAX_REDUCTION_DB,
-                   metavar="DB",
+    p.add_argument("--max-reduction", type=float, default=None, metavar="DB",
                    help="the most gain reduction of a band at full scale, the boost is lowered "
                         "to keep it, heavy compression pumps audibly, 0 for no limit "
-                        f"(default: {dd.DEFAULT_MAX_REDUCTION_DB:g})")
+                        f"(default: hw {dd.VOLUME_PRESETS['hw'][1]:g}, "
+                        f"sw {dd.VOLUME_PRESETS['sw'][1]:g})")
     p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
                    help="recommend the fewest bands whose mean unused output range is within "
                         f"DB of the best (default: {dd.DEFAULT_BAND_TOL_DB:g})")
@@ -642,7 +649,9 @@ def cmd_thd(args) -> int:
         for stem, spec in thd_specs(res, dev.meas_id):
             _plot(spec, os.path.join(args.dir, f"thd-{dev.meas_id}-{stem}.png"))
     from . import drc_design as dd
-    opt = dd.DesignOptions()
+    volume = res.volume if res.volume in dd.VOLUME_KINDS else dd.DEFAULT_VOLUME
+    boost, max_red = dd.VOLUME_PRESETS[volume]
+    opt = dd.DesignOptions(boost_db=boost, max_reduction_db=max_red)
     if res.vendor and res.product:
         from . import drc_eq
         from .ucm_conf import blob_base_name
@@ -675,11 +684,22 @@ def cmd_drc(args) -> int:
 
     res = thd.read_csv(args.meas)
     meas_id = args.meas_id or _thd_id(args.meas)
+    if args.volume != "auto":
+        volume, src = args.volume, "--volume"
+    elif res.volume in dd.VOLUME_KINDS:
+        volume, src = res.volume, "from the measurement"
+    else:
+        volume, src = dd.DEFAULT_VOLUME, "not in the measurement, the default"
+    boost, max_red = dd.VOLUME_PRESETS[volume]
+    boost = boost if args.boost is None else args.boost
+    max_red = max_red if args.max_reduction is None else args.max_reduction
     opt = dd.DesignOptions(margin_db=args.margin, knee=args.knee, ratio=args.ratio,
-                           boost_db=args.boost, band_tol_db=args.band_tol,
+                           boost_db=boost, band_tol_db=args.band_tol,
                            notch=not args.no_notch, ignore_db=args.ignore_db,
-                           input_model=args.input, max_reduction_db=args.max_reduction)
-    if args.ratio < 1 or args.knee < 0 or args.margin < 0 or args.boost < 0:
+                           input_model=args.input, max_reduction_db=max_red)
+    print(f"Volume control: {thd.VOLUME_NAMES[volume]} ({src}), boost {boost:+g} dB, "
+          f"max reduction {max_red:g} dB")
+    if args.ratio < 1 or args.knee < 0 or args.margin < 0 or boost < 0:
         print("The ratio must be at least 1 and the knee, margin and boost not negative",
               file=sys.stderr)
         return 2

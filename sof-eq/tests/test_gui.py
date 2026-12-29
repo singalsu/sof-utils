@@ -659,6 +659,28 @@ class TestGui(unittest.TestCase):
             w.load_thd(path)
             self.assertTrue(self._wait(lambda: not w.busy and w.drc_prop is not None))
             self.assertEqual(w.thd_id, os.path.basename(path)[4:-4])
+            # The default hardware volume control, light compression, a
+            # measurement without the volume control keeps the options
+            self.assertEqual(w.drc_volume_dd.get_selected(), 0)
+            self.assertEqual(w.drc_boost_spin.get_value(), 6.0)
+            self.assertEqual(w.drc_maxred_spin.get_value(), 0.0)
+            # A measurement of a software volume sets its defaults
+            from sof_eq import thd
+            res = thd.read_csv(path)
+            res.volume = "sw"
+            path_sw = thd.save_result(res, d, "sw")[0]
+            w.drc_prop = None
+            w.load_thd(path_sw)
+            self.assertTrue(self._wait(lambda: not w.busy and w.drc_prop is not None))
+            self.assertEqual(w.drc_volume_dd.get_selected(), 1)
+            self.assertEqual(w.drc_boost_spin.get_value(), 14.0)
+            self.assertEqual(w.drc_maxred_spin.get_value(), 24.0)
+            buf = w.drc_summary_view.get_buffer()
+            self.assertIn("Volume control: software, the PipeWire volume or a DSP gain before "
+                          "the DRC (from the measurement)",
+                          buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
+            w.drc_volume_dd.set_selected(0)
+            self.assertEqual(w.drc_boost_spin.get_value(), 6.0)
 
     def test_drc_with_eq_and_export(self):
         import tarfile
