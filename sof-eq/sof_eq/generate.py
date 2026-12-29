@@ -36,6 +36,12 @@ from .ucm_conf import (UCM_BLOB_ROOT, blob_base_name, product_conf_text, validat
                        validate_endpoint, write_product_conf)
 
 CHANNELS = 2
+# Crest factor (peak / RMS) of the programme signal that sets the EQ
+# level. The SOF Octave tool uses 2, 6 dB, a strict worst case: any
+# filtering, already the fixed high-pass, raises the peaks of so limited
+# a signal by about 5 dB and the EQ level by that much. 3, 9.5 dB, is
+# closer to loud masters.
+DEFAULT_CREST = 3.0
 ASSIGN_RESPONSE = [0, 0]
 
 
@@ -164,9 +170,12 @@ def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
 
 def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
               verbose: bool = True, fir_opt: Optional[FirOptions] = None,
-              headroom_db: float = 1.0) -> EqDesign:
+              headroom_db: float = 1.0, crest: float = DEFAULT_CREST) -> EqDesign:
     """Fit the IIR and design the FIR for the measurement. The EQ output
-    peak of the programme signal is set ``headroom_db`` under full scale."""
+    peak of the programme signal with the crest factor ``crest`` is set
+    ``headroom_db`` under full scale."""
+    if not 1.0 < crest <= 10.0:
+        raise ValueError(f"The programme crest factor must be over 1 and at most 10: {crest:g}")
     if opt is None:
         opt = LevySmOptions()
     # The FIR does not correct outside the IIR correction range either
@@ -178,8 +187,9 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     # A correction range outside the FIR band leaves the FIR nothing to
     # correct, it is then a pass-through, as with the FIR length 0
     fir_off = fir_opt.fmin >= fir_opt.fmax or fir_opt.length == 0
-    x_psn = program_noise(48e3, 60.0, 2.0, 1)
+    x_psn = program_noise(48e3, 60.0, crest, 1)
     eq0 = base_design(meas, fir_opt, opt.highpass)
+    eq0.norm_program_noise_crest = crest
     eq0.peq = opt.fixed_rows()
     eq0.enable_fir = False
     compute(eq0, verbose=False, x_psn=x_psn)
@@ -191,6 +201,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     eq = base_design(meas, fir_opt, opt.highpass)
     eq.enable_fir = not fir_off
     eq.norm_program_noise_margin_db = headroom_db
+    eq.norm_program_noise_crest = crest
     eq.peq = opt.fixed_rows()
     eq.iir_extra_zpk = (z, p, k)
     eq.err_max_db = info.d_max
@@ -217,14 +228,15 @@ def make_blobs(eq: EqDesign, verbose: bool = True):
 
 def design_blobs(meas: Measurement, opt: Optional[LevySmOptions] = None,
                  fir_opt: Optional[FirOptions] = None, verbose: bool = True,
-                 headroom_db: float = 1.0) -> DesignResult:
+                 headroom_db: float = 1.0, crest: float = DEFAULT_CREST) -> DesignResult:
     """Design the EQ, pack the blobs and check them for clipping with an
     independent random seed of the programme signal."""
-    eq = design_eq(meas, opt, verbose, fir_opt, headroom_db)
+    eq = design_eq(meas, opt, verbose, fir_opt, headroom_db, crest)
     iir, fir = make_blobs(eq, verbose)
     x2 = program_noise(eq.fs, eq.norm_program_noise_s, eq.norm_program_noise_crest, 2)
     clip = clip_test(eqblob.decode_iir_blob(iir), eqblob.decode_fir_blob(fir), x2,
-                     "IEC 60268-1 programme noise, 0 dBFS peak, seed 2")
+                     f"IEC 60268-1 programme noise, crest factor {eq.norm_program_noise_crest:g}, "
+                     "0 dBFS peak, seed 2")
     loud = speaker_loudness_change_db(meas.f, meas.m_db, eq.f, eq.tot_eq_db)
     g1k = float(np.interp(np.log(1000.0), np.log(eq.f), eq.tot_eq_db))
     return DesignResult(eq, iir, fir, clip, loud, g1k)
@@ -384,7 +396,8 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
              meas_files: Union[str, Sequence[str]], out_root: str = "ucm2_blobs_sof",
              ctl_dir: Optional[str] = None, opt: Optional[LevySmOptions] = None,
              blob_root: str = UCM_BLOB_ROOT, verbose: bool = True,
-             fir_opt: Optional[FirOptions] = None, headroom_db: float = 1.0) -> GenerateResult:
+             fir_opt: Optional[FirOptions] = None, headroom_db: float = 1.0,
+             crest: float = DEFAULT_CREST) -> GenerateResult:
     """Design the endpoint EQ and write the UCM2 blobs and configuration.
 
     The binary blobs and the product configuration are written to the
@@ -400,7 +413,7 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
     validate_dmi_field("product_name", product_name)
     validate_endpoint(endpoint)
     meas = load_measurement(meas_files, verbose)
-    res = design_blobs(meas, opt, fir_opt, verbose, headroom_db)
+    res = design_blobs(meas, opt, fir_opt, verbose, headroom_db, crest)
     files = write_outputs(res, sys_vendor, product_name, endpoint, out_root, ctl_dir, blob_root)
     if verbose:
         for fn in files:

@@ -26,8 +26,9 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
-from .generate import (DesignResult, FirOptions, clip_summary, design_blobs,  # noqa: E402
-                       export_ucm_tarball, load_measurement, smoothed_measurement)
+from .generate import (DEFAULT_CREST, DesignResult, FirOptions, clip_summary,  # noqa: E402
+                       design_blobs, export_ucm_tarball, load_measurement,
+                       smoothed_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
 from .plot import (PlotSpec, design_specs, draw_plot, measured_spec,  # noqa: E402
@@ -343,10 +344,16 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "Max boost (dB)", self.boost_spin)
         self.headroom_spin = _spin(0, 12, 0.5, 0, digits=1)
         self.headroom_spin.set_tooltip_text("EQ output peak of the IEC 60268-1 programme signal "
-                                            "under full scale. The signal is limited to a crest "
-                                            "factor of 2, a worst case, so 0 dB rarely clips "
-                                            "real content.")
+                                            "under full scale. The signal is limited to the "
+                                            "programme crest factor below.")
         r = self._grid_row(grid, r, "Headroom (dB)", self.headroom_spin)
+        self.crest_spin = _spin(1.5, 10, 0.5, DEFAULT_CREST, digits=1)
+        self.crest_spin.set_tooltip_text("Crest factor (peak / RMS) of the programme signal "
+                                         "that sets the EQ level. 2, as in the SOF Octave "
+                                         "tool, is a strict worst case: already the fixed "
+                                         "high-pass raises the peaks of so limited a signal "
+                                         "by about 5 dB. 3 is closer to loud masters.")
+        r = self._grid_row(grid, r, "Programme crest", self.crest_spin)
         self.firlen_spin = _spin(0, 255, 2, f.length)
         self.firlen_spin.set_tooltip_text(f"FIR taps, odd, {MIN_FIR_LENGTH} or more, 0 for no "
                                           "FIR correction, the FIR is then a pass-through")
@@ -870,7 +877,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         length = self.firlen_spin.get_value_as_int()
         fir = FirOptions(length=length + (1 - length % 2) if length else 0,
                          fmin=self.firmin_spin.get_value(), fmax=self.firmax_spin.get_value())
-        return opt, fir, self.headroom_spin.get_value()
+        return opt, fir, self.headroom_spin.get_value(), self.crest_spin.get_value()
 
     def _on_firlen_changed(self, spin: Gtk.SpinButton) -> None:
         """Step between 0, no FIR, and the shortest FIR, the lengths between
@@ -887,11 +894,12 @@ class SofEqWindow(Gtk.ApplicationWindow):
         if not files:
             return
         opts_used = self._design_options()
-        opt, fir, headroom = opts_used
+        opt, fir, headroom, crest = opts_used
 
         def work():
             meas = load_measurement(files, verbose=False)
-            return design_blobs(meas, opt, fir, verbose=False, headroom_db=headroom)
+            return design_blobs(meas, opt, fir, verbose=False, headroom_db=headroom,
+                                crest=crest)
 
         def done(res: DesignResult) -> None:
             if self.checked_measurements() != files:
@@ -942,6 +950,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         lines.append("Programme noise (seed 2):")
         for row in _clip_rows(c):
             lines.append("  " + row)
+        lines.append(f"  {'Crest factor':<17s}{eq.norm_program_noise_crest:6.1f}")
         lines.append(f"  {'Input RMS':<17s}{c.in_rms_db:+6.1f} dBFS")
         lines.append(f"  {'Output RMS':<17s}{c.out_rms_db:+6.1f} dBFS")
         lines.append(f"  {'RMS change':<17s}{c.out_rms_db - c.in_rms_db:+6.1f} dB")

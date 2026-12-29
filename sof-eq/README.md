@@ -57,14 +57,17 @@ same as with the Octave tools.
 - **Level setting**: the IIR and FIR levels and the biquad scaling use the
   IEC 60268-1 simulated programme signal at 0 dBFS peak, the EQ output
   stays 1 dB under full scale by default (`--headroom DB`; GUI: Headroom,
-  where the default is 0 dB). The programme signal is limited to a crest factor of
-  2, so filtering, even only the high-pass, raises its peaks and most of
-  the level reduction comes from that: with an 80 Hz high-pass alone the
-  output RMS is about 13 dBFS instead of 7 dBFS under full scale. Real
-  content seldom has such a low crest factor. The EQ mostly attenuates; a DRC after it is
+  where the default is 0 dB). The programme signal is limited to a crest
+  factor of 3, 9.5 dB, by default (`--crest X`; GUI: Programme crest).
+  Filtering, already the fixed high-pass, raises the peaks of so limited a
+  signal and the EQ level is lowered by that: an 80 Hz high-pass alone
+  sets the EQ 2.9 dB down with the crest factor 3, 5.3 dB with the crest
+  factor 2 of the SOF Octave tool, a strict worst case, and 0.9 dB with 4.
+  Loud masters have a crest factor of about 2.5 - 3, films and speech a
+  higher one. The EQ mostly attenuates; a DRC after it is
   expected to restore the level. The quantized blobs are checked with an
   independent programme signal. The programme signal RMS change of that
-  check is the electrical level change and is about -6 dB for nearly every
+  check is the electrical level change and is nearly the same for every
   EQ, the filtered programme signal always gets a crest factor of about
   12 dB. The heard loudness change follows the EQ: the design also reports
   the loudness change of the programme signal through the measured
