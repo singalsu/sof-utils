@@ -360,6 +360,22 @@ class TestEq(unittest.TestCase):
                                        "--speaker-resp", spk]), 0)
             self.assertIn("loudness through the speaker loss 6.0 dB", out.getvalue())
 
+    def test_eq_kind_from_the_option(self):
+        # The kind of --eq-iir and --eq-fir is given, not taken from the name
+        from sof_eq import drc_eq
+        with tempfile.TemporaryDirectory() as d:
+            write_eq(d, "x", iir_gain=0.5)
+            import shutil
+            iir = os.path.join(d, "iir.txt")
+            fir = os.path.join(d, "fir.txt")
+            shutil.copy(os.path.join(d, "ipc4", "eq_iir", "x_iir.bin"), iir)
+            shutil.copy(os.path.join(d, "ipc4", "eq_fir", "x_fir.bin"), fir)
+            eq = drc_eq.load_eq_files(iir, fir)
+            self.assertIsNotNone(eq.iir)
+            self.assertIsNotNone(eq.fir)
+            self.assertAlmostEqual(eq.loss_db, 6.02, places=1)
+            self.assertIsNone(drc_eq.load_eq_files())
+
     def test_eq_loss_through_the_speaker(self):
         import numpy as np
         from sof_eq import drc_eq

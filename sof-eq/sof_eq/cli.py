@@ -749,7 +749,10 @@ def _find_eq(args, vendor: str, product: str):
         print("EQ: none found, the boost is over the DRC input level (use --eq-iir and "
               "--eq-fir to give the EQ)")
         return None
-    eq = drc_eq.load_eq(paths)
+    if args.eq_iir or args.eq_fir:
+        eq = drc_eq.load_eq_files(args.eq_iir, args.eq_fir)
+    else:
+        eq = drc_eq.load_eq(paths)
     print(f"EQ: {', '.join(paths)}")
     if args.speaker_resp:
         from .generate import load_measurement

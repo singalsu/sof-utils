@@ -222,7 +222,8 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
   not clip. If the EQ blobs of the device are known, `drc` uses them: the
   blobs that `sof-eq design` wrote for the same vendor, product and
   endpoint in the `--out` tree are found automatically, or they are given
-  with `--eq-iir` and `--eq-fir` (`--no-eq` ignores them). The programme
+  with `--eq-iir` and `--eq-fir` (`--no-eq` ignores them), the IIR
+  and FIR blob whatever their file names. The programme
   signal level loss of the EQ is added to the boost, or with the speaker
   response measurements of the EQ design (`--speaker-resp mls-<id>.txt`,
   or on the DRC page of the user interface the EQ of the EQ page) the EQ

@@ -371,7 +371,7 @@ class DrcPage:
         if not use:
             return None
         if iir or fir:
-            return drc_eq.load_eq([p for p in (iir, fir) if p])
+            return drc_eq.load_eq_files(iir or None, fir or None)
         if self.design is not None:
             eq = drc_eq.eq_from_blobs(self.design.iir_blob, self.design.fir_blob)
             # The speaker response of the design is known: the loudness

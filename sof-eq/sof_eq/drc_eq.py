@@ -83,6 +83,18 @@ def eq_response_db(iir: Optional[eqblob.EqBlob], fir: Optional[eqblob.EqBlob],
         return 20 * np.log10(np.abs(h))
 
 
+def load_eq_files(iir_path: Optional[str] = None,
+                  fir_path: Optional[str] = None) -> Optional[EqInfo]:
+    """Load the EQ from an IIR and an FIR blob file, either may be None,
+    e.g. of --eq-iir and --eq-fir. The kind of each is given, not taken
+    from its name. None without files."""
+    if not iir_path and not fir_path:
+        return None
+    iir = eqblob.decode_iir_blob(eqblob.read_blob_file(iir_path)) if iir_path else None
+    fir = eqblob.decode_fir_blob(eqblob.read_blob_file(fir_path)) if fir_path else None
+    return _eq_info(iir, fir, [p for p in (iir_path, fir_path) if p])
+
+
 def load_eq(paths: Sequence[str]) -> Optional[EqInfo]:
     """Load the EQ blobs, the kind of each from its contents: an IIR
     blob in eq_iir/ or *_iir.bin, else an FIR blob. None if no paths."""
