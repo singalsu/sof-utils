@@ -54,19 +54,91 @@ class TestGui(unittest.TestCase):
     def test_measurement_loaded_and_plotted(self):
         self.assertEqual(self.win.checked_measurements(), [MEAS])
         self.assertIsNotNone(self.win.plots["measurement"].spec)
+        # The response the design uses, before the design
+        spec = self.win.plots["measured"].spec
+        self.assertEqual(spec.title, "Measured response used for the EQ design")
+        self.assertTrue(spec.curves[0].label.startswith("Measurement ("))
+        # With its smoothed version and the target, also before the design
+        self.assertEqual([c.label.split(" (")[0] for c in spec.curves],
+                         ["Measurement", "Smoothed", "Target"])
+        self.assertTrue(spec.curves[2].reference)
+        from sof_eq.generate import load_measurement, smoothed_measurement
+        # The smoothed response is at 0 dB at 1 kHz, the measured one is
+        # moved by the same offset
+        import numpy as np
+        from sof_eq.plot import level_at
+        raw, smooth = spec.curves[0], spec.curves[1]
+        self.assertAlmostEqual(level_at(smooth.x, smooth.y), 0.0, places=6)
+        _f, m_db, m_db_s, _t = smoothed_measurement(load_measurement([MEAS], verbose=False))
+        np.testing.assert_allclose(np.asarray(raw.y) - np.asarray(smooth.y), m_db - m_db_s,
+                                   atol=1e-9)
+        # The target follows the high-pass: 12 dB/octave, about -12 dB at
+        # half the corner frequency
+
+        def target_at(hz):
+            c = self.win.plots["measured"].spec.curves[2]
+            return float(np.interp(hz, c.x, c.y))
+        hp = 80.0
+        self.assertAlmostEqual(target_at(hp), -3.0, delta=0.5)
+        self.win.hp_spin.set_value(2 * hp)
+        self.assertAlmostEqual(target_at(2 * hp), -3.0, delta=0.5)
+        self.assertLess(target_at(hp), -10.0)
+        self.win.hp_spin.set_value(hp)
+        # And the low-pass at 10 kHz
+        self.assertAlmostEqual(target_at(10000.0), -3.0, delta=0.5)
         self.assertTrue(self.win.design_btn.get_sensitive())
         self.assertFalse(self.win.export_btn.get_sensitive())
         self.assertFalse(self.win.measure_btn.get_sensitive())
 
+    def test_average_of_measurements(self):
+        import numpy as np
+        with tempfile.TemporaryDirectory() as d:
+            # A second measurement 6 dB higher above 2 kHz
+            rows = [r.replace(",", " ").split() for r in open(MEAS)
+                    if r.strip() and not r.startswith(("#", "%"))]
+            path = os.path.join(d, "second.txt")
+            with open(path, "w") as fh:
+                for r in rows:
+                    # The file has several traces, they are averaged
+                    f, m = float(r[0]), sum(map(float, r[1:])) / len(r[1:])
+                    fh.write(f"{f} {m + (6.0 if f > 2000 else 0.0)}\n")
+            self.win.add_measurement(path)
+            spec = self.win.plots["measured"].spec
+            self.assertTrue(spec.curves[0].label.startswith("Average of 2 measurements"))
+            # The average is 3 dB up above 2 kHz
+            c = spec.curves[0]
+            f = np.asarray(c.x)
+            k = np.argmin(abs(f - 4000))
+            one = [sum(map(float, r[1:])) / len(r[1:]) for r in rows]
+            fo = [float(r[0]) for r in rows]
+            ref = np.interp(4000, fo, one) - np.interp(1000, fo, one)
+            at_1k = float(np.interp(1000.0, f, np.asarray(c.y)))
+            self.assertAlmostEqual(float(np.asarray(c.y)[k]) - at_1k - ref, 3.0, delta=0.5)
+            # Unchecked, the tab follows the checked measurements
+            self.win.meas_rows[1][0].set_active(False)
+            self.assertTrue(self.win.plots["measured"].spec.curves[0].label
+                            .startswith("Measurement ("))
+
     def test_design_and_export(self):
+        import numpy as np
+        before = self.win.plots["measured"].spec.curves[1]
         self.win.on_design()
         self.assertTrue(self._wait(lambda: not self.win.busy and self.win.design is not None))
         self.assertIsNotNone(self.win.plots["equalized"].spec)
+        # The design shows the averaged and the smoothed response it used
+        self.assertEqual([c.label.split(" (")[0] for c in self.win.plots["measured"].spec.curves],
+                         ["Average of the measurements", "Smoothed", "Target"])
+        # The smoothed curve before the design is the one of the design
+        after = self.win.plots["measured"].spec.curves[1]
+        np.testing.assert_allclose(np.asarray(before.x), np.asarray(after.x))
+        np.testing.assert_allclose(np.asarray(before.y), np.asarray(after.y), atol=1e-9)
+        self.assertEqual(self.win.notebook.get_current_page(), 2)
         self.assertTrue(self.win.export_btn.get_sensitive())
         buf = self.win.summary_view.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+        hp = self.win.hp_spin.get_value()
         self.assertIn("Programme noise", text)
-        self.assertIn("IIR: HP2 80 Hz + fitted biquads", text)
+        self.assertIn(f"IIR: HP2 {hp:g} Hz + fitted biquads", text)
         self.assertRegex(text, r"Input RMS +-6.0 dBFS")
         self.assertRegex(text, r"Headroom target +0.0 dB")
         self.assertRegex(text, r"Loudness change +-\d+\.\d dB")

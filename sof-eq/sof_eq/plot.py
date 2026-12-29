@@ -374,13 +374,29 @@ def aligned_curve(label: str, f, y, f0: float = 1000.0) -> Curve:
     return Curve(f"{label} ({shown:+.1f} dB at {f0 / 1000:g} kHz)", f, np.asarray(y) - lev)
 
 
+def measured_spec(f, m_db, m_db_s, t_db=None,
+                  label: str = "Average of the measurements") -> PlotSpec:
+    """The measured response that the EQ design uses, its smoothed version
+    and the target response. The smoothed response is aligned to 0 dB at
+    1 kHz and the measured one moved by the same offset, the narrow peaks
+    and dips of the measured response would make its own 1 kHz level a
+    random offset."""
+    lev = level_at(f, m_db_s)
+    shown = round(lev, 1) + 0.0  # no "-0.0"
+    curves = [Curve(f"{label} ({shown:+.1f} dB at 1 kHz)", f, np.asarray(m_db) - lev),
+              Curve("Smoothed", f, np.asarray(m_db_s) - lev)]
+    if t_db is not None:
+        curves.append(Curve("Target", f, np.asarray(t_db) - level_at(f, t_db), reference=True))
+    return PlotSpec("Measured response used for the EQ design", curves,
+                    x_range=(20.0, 20000.0))
+
+
 def design_specs(eq) -> List[Tuple[str, PlotSpec]]:
     """Plots of an EQ design: (file stem, spec) pairs."""
     f = eq.f
     xr = (20.0, 20000.0)
     return [
-        ("measured", PlotSpec("Measured frequency response", [
-            Curve("Raw", f, eq.m_db), Curve("Smoothed", f, eq.m_db_s)], x_range=xr)),
+        ("measured", measured_spec(f, eq.m_db, eq.m_db_s, eq.t_db)),
         ("target_vs_achieved", PlotSpec("EQ target vs. achieved response, aligned at 1 kHz", [
             aligned_curve("Target", f, eq.err_db_s), aligned_curve("Combined", f, eq.tot_eq_db),
             aligned_curve("IIR", f, eq.iir_eq_db), aligned_curve("FIR", f, eq.fir_eq_db)]

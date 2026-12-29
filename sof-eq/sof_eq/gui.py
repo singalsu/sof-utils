@@ -27,10 +27,11 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DesignResult, FirOptions, clip_summary, design_blobs,  # noqa: E402
-                       export_ucm_tarball, load_measurement)
+                       export_ucm_tarball, load_measurement, smoothed_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
-from .plot import PlotSpec, design_specs, draw_plot, measurement_spec, save_png  # noqa: E402
+from .plot import (PlotSpec, design_specs, draw_plot, measured_spec,  # noqa: E402
+                   measurement_spec, save_png)
 from .target import Target, TargetError  # noqa: E402
 from .theme import apply_dark_theme  # noqa: E402
 from .ucm_conf import (UCM_BLOB_ROOT, tarball_install_hint, validate_endpoint,  # noqa: E402
@@ -81,7 +82,7 @@ textview {
 """
 
 REC_FORMATS = ["S16_LE", "S32_LE", "S24_LE", "S24_3LE"]
-PLOT_TABS = [("measurement", "Measurement"), ("target_vs_achieved", "Target vs. achieved"),
+PLOT_TABS = [("measurement", "Measurement"), ("measured", "Design input"), ("target_vs_achieved", "Target vs. achieved"),
              ("equalized", "Equalized"), ("difference", "Difference")]
 
 
@@ -329,6 +330,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.hp_spin.set_tooltip_text("Fixed 2nd order high-pass of the IIR EQ, also the "
                                       "high-pass of the EQ target.")
         r = self._grid_row(grid, r, "High-pass (Hz)", self.hp_spin)
+        # The target of the design input plot follows the high-pass
+        self.hp_spin.connect("value-changed", self._on_eq_target_changed)
         self.fmin_spin = _spin(50, 1000, 10, d.fmin)
         r = self._grid_row(grid, r, "IIR fit from (Hz)", self.fmin_spin)
         self.fmax_spin = _spin(2000, 20000, 100, d.fmax)
@@ -578,7 +581,29 @@ class SofEqWindow(Gtk.ApplicationWindow):
                                                         x_range=f_range))
         else:
             self.plots["measurement"].set_spec(None)
+        self.plots["measured"].set_spec(self._average_spec())
         self._update_buttons()
+
+    def _on_eq_target_changed(self, _spin: Gtk.SpinButton) -> None:
+        # A design shows its own target until it is designed again
+        if self.design is None:
+            self.plots["measured"].set_spec(self._average_spec())
+
+    def _average_spec(self) -> Optional[PlotSpec]:
+        """The average of the checked measurements that the EQ design uses,
+        and its smoothed version, as the design shows them."""
+        files = self.checked_measurements()
+        if not files:
+            return None
+        try:
+            meas = load_measurement(files, verbose=False)
+        except (OSError, ValueError) as e:
+            self.log(f"Cannot average the measurements: {e}")
+            return None
+        n = len(files)
+        label = f"Average of {n} measurements" if n > 1 else "Measurement"
+        f, m_db, m_db_s, t_db = smoothed_measurement(meas, self.hp_spin.get_value())
+        return measured_spec(f, m_db, m_db_s, t_db, label)
 
     def _choose_file(self, setter: Callable[[str], None]) -> None:
         dlg = Gtk.FileDialog(title="Select file")
@@ -864,7 +889,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
             for key, spec in design_specs(res.eq):
                 if key in self.plots:
                     self.plots[key].set_spec(spec)
-            self.notebook.set_current_page(1)
+            tabs = [k for k, _t in PLOT_TABS]
+            self.notebook.set_current_page(tabs.index("target_vs_achieved"))
             self._set_summary(self._summary_text(res, files))
             self.log(clip_summary(res.clip).splitlines()[-1])
 

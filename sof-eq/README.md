@@ -80,7 +80,10 @@ same as with the Octave tools.
   measurements to average, design options, plots with a hover readout,
   the design summary and the export of a UCM2 tarball. The designed EQ can be written to the
   speaker card for listening and switched back to pass-through, and the
-  playback DRC switched on and off.
+  playback DRC switched on and off. The Design input tab shows the average of
+  the checked measurements, its 1 octave smoothed version and the target
+  response as the design uses them, already before the design, and the
+  target follows the High-pass field.
 
 ---
 

@@ -26,7 +26,7 @@ import numpy as np
 
 from . import blob as eqblob
 from .clip_test import ClipResult, clip_test
-from .design import EqDesign, compute
+from .design import EqDesign, compute, parametric_target_db, preprocess_responses
 from .levy_sm import LevySmOptions, levy_sm_fit
 from .loudness import speaker_loudness_change_db
 from .parametric import PEQ_HP2, PEQ_LP2
@@ -119,6 +119,17 @@ def load_measurement(files: Union[str, Sequence[str]], verbose: bool = True) -> 
     if len(stack) > 1 and verbose:
         print(f"Averaged {len(stack)} measurement files")
     return Measurement(f_ref, np.mean(stack, axis=0), len(stack))
+
+
+def smoothed_measurement(meas: Measurement, highpass: float = 80.0
+                         ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """The measurement as the EQ design uses it, before the design: the
+    response on the log frequency grid of the design, its smoothed version
+    and the default target response with the ``highpass``, (f, m_db,
+    m_db_s, t_db), the same as the design plots show."""
+    eq = base_design(meas, highpass=highpass)
+    preprocess_responses(eq)
+    return eq.f, eq.m_db, eq.m_db_s, parametric_target_db(eq)
 
 
 def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
