@@ -59,7 +59,15 @@ same as with the Octave tools.
   output RMS is about 13 dBFS instead of 7 dBFS under full scale. Real
   content seldom has such a low crest factor. The EQ mostly attenuates; a DRC after it is
   expected to restore the level. The quantized blobs are checked with an
-  independent programme signal.
+  independent programme signal. The programme signal RMS change of that
+  check is the electrical level change and is about -6 dB for nearly every
+  EQ, the filtered programme signal always gets a crest factor of about
+  12 dB. The heard loudness change follows the EQ: the design also reports
+  the loudness change of the programme signal through the measured
+  speaker response, K-weighted as in ITU-R BS.1770, and the EQ gain at
+  1 kHz. A small speaker does not play the bass an EQ boosts, so e.g. less
+  bass boost (Max boost) and fewer biquads give a louder EQ although the
+  RMS change stays the same.
 - **Outputs**: UCM2 `cset-tlv` binary blobs, `sof-ctl` text blobs for
   manual testing, a UCM2 product configuration that defines the blobs for
   both the HDA analog (`PostMixerAnalogPlayback<Endpoint>...`) and the

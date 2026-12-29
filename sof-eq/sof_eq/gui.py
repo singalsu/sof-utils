@@ -899,6 +899,13 @@ class SofEqWindow(Gtk.ApplicationWindow):
         lines.append(f"  {'RMS change':<17s}{c.out_rms_db - c.in_rms_db:+6.1f} dB")
         lines.append(f"  {'Headroom target':<17s}{eq.norm_program_noise_margin_db:6.1f} dB")
         lines.append(clip_summary(c).splitlines()[-1])
+        lines.append("")
+        # The RMS change above is the electrical level, nearly the same for
+        # every EQ, the heard change follows the EQ shape
+        lines.append("Heard through the speaker:")
+        lines.append(f"  {'Loudness change':<17s}{res.loudness_db:+6.1f} dB")
+        lines.append(f"  {'EQ gain at 1 kHz':<17s}{res.gain_1k_db:+6.1f} dB")
+        lines.append("  (K-weighted programme noise)")
         return "\n".join(lines)
 
     def _design_is_current(self) -> bool:
