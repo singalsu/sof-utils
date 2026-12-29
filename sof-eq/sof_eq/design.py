@@ -155,6 +155,13 @@ def _map_to_logfreq(f0, m0, f1, f2, n):
     return f, m
 
 
+def parametric_target_db(eq: EqDesign) -> np.ndarray:
+    """The response of the parametric target of ``eq`` in dB on its log
+    frequency grid, see :func:`preprocess_responses`."""
+    tz, tp, tk = define_parametric_eq(eq.parametric_target_response, eq.fs)
+    return db(zpk_response(tz, tp, tk, eq.f, eq.fs))
+
+
 def preprocess_responses(eq: EqDesign) -> None:
     """Extend the measurement to 0..fs/2, map it to a dense log frequency
     grid and smooth it for plotting."""
@@ -399,8 +406,7 @@ def compute(eq: EqDesign, verbose: bool = True, x_psn: Optional[np.ndarray] = No
         print("Warning: Nothing to do. Please enable FIR or IIR!")
     preprocess_responses(eq)
     if len(eq.parametric_target_response) > 0:
-        tz, tp, tk = define_parametric_eq(eq.parametric_target_response, eq.fs)
-        eq.t_db = db(zpk_response(tz, tp, tk, eq.f, eq.fs))
+        eq.t_db = parametric_target_db(eq)
     if eq.t_db is None:
         print("Warning: No target response is defined.")
     eq.m_db_s, offs, _ = align(eq.f, eq.m_db_s, eq.f_align, eq.db_align)
