@@ -10,7 +10,7 @@ sof_eq_compute_tot_response.m, sof_eq_align.m and sof_eq_norm.m. The
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List, Optional, Sequence
+from typing import Any, List, Optional, Sequence
 
 import numpy as np
 from scipy import interpolate, signal
@@ -47,6 +47,10 @@ class EqDesign:
     enable_iir: bool = False
     peq: List[List[float]] = field(default_factory=list)
     iir_extra_zpk: Optional[tuple] = None
+    # Settings of the design for the product configuration comments: the
+    # LevySmOptions of the IIR fit and the measurement file names
+    fit_opt: Optional[Any] = None
+    meas_files: List[str] = field(default_factory=list)
     err_max_db: Optional[np.ndarray] = None
     # Measurement and target
     raw_f: np.ndarray = field(default_factory=lambda: np.array([10.0, 100e3]))
