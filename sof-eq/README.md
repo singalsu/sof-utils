@@ -43,9 +43,9 @@ same as with the Octave tools.
   iterations on a frequency warped axis, then a 63 tap minimum phase FIR
   (`--fir-length N`, GUI: FIR length, 0 for a pass-through FIR)
   for the 400 Hz - 7 kHz residual (linear phase if the minimum phase design
-  deviates more from the target). The high-pass only design without the
-  FIR, e.g. to check the level setting, is a flat gain above the
-  high-pass. The target is band limited with the
+  deviates more from the target), windowed with a Kaiser window of beta 6.
+  The high-pass only design without the FIR, e.g. to check the level
+  setting, is a flat gain above the high-pass. The target is band limited with the
   same high-pass and a low-pass at 10 kHz, higher with `--lowpass HZ`
   (GUI: Target low-pass) for a flat target up to higher frequencies. Boosts are limited to 8 dB
   over the mid band level (`--max-boost DB`, GUI: Max boost; a larger boost

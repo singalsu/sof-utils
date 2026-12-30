@@ -56,12 +56,14 @@ class Measurement:
 
 @dataclass
 class FirOptions:
-    """FIR options of the design, defaults as in sof_ucm2_eq_generate.m."""
+    """FIR options of the design, defaults as in sof_ucm2_eq_generate.m
+    except the Kaiser window beta."""
 
     length: int = 63            # 0 for a pass-through FIR
     fmin: float = 400.0
     fmax: float = 7000.0
-    beta: float = 10.0
+    beta: float = 6.0           # 10 in the SOF Octave tool, a lower beta follows
+                                # the target closer, linear phase is the fallback
 
 
 @dataclass
