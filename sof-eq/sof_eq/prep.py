@@ -103,6 +103,19 @@ def playback_controls(ctls: List[tuple], endpoint: str = "speaker",
     return [c for c in play if c in out]     # in the listed order
 
 
+def have_sof_ctl(target: Target) -> bool:
+    """True if the sof-ctl tool of SOF, which writes the EQ bytes controls,
+    is installed on the target."""
+    return target.run(["sh", "-c", "command -v sof-ctl"], check=False).returncode == 0
+
+
+def no_sof_ctl_message(target: Target) -> str:
+    """The error of a missing sof-ctl, with how to get it."""
+    return (f"sof-ctl is not installed on {target.name}, it is needed to set the SOF EQ "
+            "bytes controls: build it from the SOF sources (tools/ctl) and install it, "
+            "e.g. into /usr/local/bin")
+
+
 def bytes_size(target: Target, card: int, name: str) -> Optional[int]:
     """Return the max size of a bytes control from sof-ctl, None on error."""
     text = target.text(["sof-ctl", "-D", f"hw:{card}", "-c", f"name={name}"], check=False)
@@ -131,6 +144,9 @@ def prep_passthrough(target: Target, card: int,
         ctls = list_controls(target, card)
         if not ctls:
             out(f"  (no IIR/FIR/DRC/MBDRC/TDFB controls found on card {card})")
+        if any(eq_bytes_kind(name) for _n, name in ctls) and not have_sof_ctl(target):
+            # Each EQ would fail alone without telling why
+            raise PrepError(no_sof_ctl_message(target))
         for numid, name in ctls:
             lname = name.lower()
             if lname.endswith("switch") and re.search(r"drc|tdfb", lname):
@@ -195,6 +211,8 @@ def set_playback_eq(target: Target, card: int, iir_blob: bytes, fir_blob: bytes,
                               f"card {card}, the design is not applied")
         if not any(endpoint.lower() in name.lower() for _n, name in ctls):
             log(f"  no {endpoint} specific EQ controls, using the shared playback EQ")
+        if not have_sof_ctl(target):
+            raise TargetError(no_sof_ctl_message(target))
         for numid, name in ctls:
             kind = eq_bytes_kind(name)
             p = target.run(["sof-ctl", "-i", "4", "-D", f"hw:{card}", "-c", f"name={name}",

@@ -430,6 +430,8 @@ class FakeTarget(Target):
         elif cmd[0] == "mktemp":
             self.ntemp += 1
             out = f"/tmp/sof-eq-{self.ntemp:08d}\n"
+        elif cmd == ["sh", "-c", "command -v sof-ctl"]:
+            out = "/usr/local/bin/sof-ctl\n"
         elif cmd[:2] == ["sh", "-c"]:
             self.files[cmd[2].split("> ", 1)[1].strip("'")] = input_bytes
         elif cmd[0] == "rm":
@@ -529,6 +531,24 @@ class TestPrep(unittest.TestCase):
         self.assertIn("Post Mixer Analog Playback FIR Eq bytes", str(cm.exception))
         self.assertEqual(prep.prep_passthrough(FakeTarget(), 0, log=lambda s: None)[0],
                          "Prep: card=hw:0")
+
+    def test_missing_sof_ctl(self):
+        # One clear error instead of a failure of each EQ control
+        t = FakeTarget(fail=[r"command -v sof-ctl"])
+        with self.assertRaises(prep.PrepError) as cm:
+            prep.prep_passthrough(t, 0, log=lambda s: None)
+        self.assertIn("sof-ctl is not installed on local", str(cm.exception))
+        self.assertNotIn("Eq bytes", str(cm.exception))
+        self.assertEqual(t.files, {})
+        self.assertFalse(any(c.startswith("sof-ctl") for c in t.cmds))
+        with self.assertRaises(prep.TargetError) as cm:
+            prep.set_playback_eq(t, 0, b"\0" * 64, b"\0" * 64, log=lambda s: None)
+        self.assertIn("sof-ctl is not installed", str(cm.exception))
+        self.assertEqual(t.files, {})
+        # Without EQ bytes controls sof-ctl is not needed
+        t = FakeTarget(controls="numid=43,iface=MIXER,name='Post Mixer Analog Playback DRC "
+                                "switch'\n", fail=[r"command -v sof-ctl"])
+        prep.prep_passthrough(t, 0, log=lambda s: None)
 
     def test_live_eq_controls(self):
         ctls = prep.list_controls(FakeTarget(), 0)
