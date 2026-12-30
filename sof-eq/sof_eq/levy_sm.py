@@ -34,7 +34,8 @@ class LevySmOptions:
     f_lo: float = 100.0           # soft band edges, weight w_edge, 0 beyond
     f_hi: float = 12000.0
     w_edge: float = 0.3
-    noct: float = 1 / 3           # fractional octave smoothing of the target
+    noct: float = 1 / 2           # fractional octave smoothing of the target, 1/3
+                                  # in the SOF Octave tool fits narrow high Q details
     max_boost: float = 8.0        # dB over the 500 Hz - 5 kHz median, fixed rows excluded,
                                   # 12 in the SOF Octave tool, a larger boost costs loudness
     dip_db: float = 3.0           # dB above the 1 octave smoothed target
