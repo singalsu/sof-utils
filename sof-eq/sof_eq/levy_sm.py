@@ -35,7 +35,8 @@ class LevySmOptions:
     f_hi: float = 12000.0
     w_edge: float = 0.3
     noct: float = 1 / 3           # fractional octave smoothing of the target
-    max_boost: float = 12.0       # dB over the 500 Hz - 5 kHz median, fixed rows excluded
+    max_boost: float = 8.0        # dB over the 500 Hz - 5 kHz median, fixed rows excluded,
+                                  # 12 in the SOF Octave tool, a larger boost costs loudness
     dip_db: float = 3.0           # dB above the 1 octave smoothed target
     lambda_: float = 0.75         # frequency warping, about Bark at 48 kHz
     iter: int = 10                # Steiglitz-McBride iterations
