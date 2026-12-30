@@ -193,6 +193,19 @@ class TestMeasurementFile(unittest.TestCase):
                 os.unlink(fh.name)
 
 
+class TestFirBand(unittest.TestCase):
+    def test_fir_band_up_to_20khz(self):
+        # The FIR band edge stays under the -inf dB of the target low-pass
+        # at fs / 2, the edges the user interface allows are designed
+        meas = generate.load_measurement(MEAS, verbose=False)
+        for fmax in (19000.0, 20000.0):
+            res = generate.design_blobs(meas, None, generate.FirOptions(fmax=fmax),
+                                        verbose=False)
+            self.assertTrue(np.all(np.isfinite(res.eq.t_fir_db)))
+            self.assertTrue(np.all(np.isfinite(res.eq.b_fir)))
+            self.assertLess(res.eq.fmax_fir, fmax)
+
+
 class TestCorrectionLimit(unittest.TestCase):
     def test_correction_range_outside_the_fir_band(self):
         # The IIR corrects, the FIR is a pass-through

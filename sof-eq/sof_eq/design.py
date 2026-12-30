@@ -197,15 +197,22 @@ def get_fir_target(f, err2_db, fmin_fir, fmax_fir, amin_fir, amax_fir, noct, aut
         hit = np.nonzero(m[hi] > m[ipeak])[0]
         if hit.size:
             fmax_fir = f[hit[0] + hi[0] + 1]
+    nn = int(oround(noct / 8))
     ind1 = np.nonzero(f < fmin_fir)[0]
     ind2 = np.nonzero(f > fmax_fir)[0]
     p1 = int(ind1[-1]) + 1
     p2 = int(ind2[0]) - 1 if ind2.size else f.size - 1
+    # The smoothed residual is not finite near fs / 2 where the target
+    # low-pass is -inf dB, keep the band edge and its spline points under it
+    last = int(np.nonzero(np.isfinite(m))[0][-1])
+    if p2 + nn > last:
+        p2 = last - nn
+        fmax_fir = float(f[p2])
+        ind2 = np.arange(p2 + 1, f.size)
     m = m.copy()
     m[ind1] = m[p1]
     m[ind2] = m[p2]
     m = np.clip(m, amin_fir, amax_fir)
-    nn = int(oround(noct / 8))
     if p2 + nn < m.size - 1:
         _spline_corner(m, p2, nn)
     if p1 - nn >= 0:
