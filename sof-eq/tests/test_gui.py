@@ -346,6 +346,8 @@ class TestGui(unittest.TestCase):
 
     def test_target_change_clears_dmi_names(self):
         from sof_eq import devices
+        # The names of the detected target, no loaded measurement has them
+        self.win.clear_measurements()
         self.win.detection = devices.Detection([], [], None, None, None, None, "ACME", "L1")
         self.win.vendor_entry.set_text("ACME")
         self.win.product_entry.set_text("L1")
@@ -353,6 +355,68 @@ class TestGui(unittest.TestCase):
         self.win._on_target_changed()
         self.assertEqual(self.win.vendor_entry.get_text(), "")
         self.assertEqual(self.win.product_entry.get_text(), "")
+
+    def test_dmi_names_from_a_loaded_measurement(self):
+        import numpy as np
+        from sof_eq import devices, measure, mls, prep
+        resp = mls.read_response_txt(MEAS)
+        res = measure.MeasureResult(resp, np.zeros((100, 1)))
+        w = self.win
+        with tempfile.TemporaryDirectory() as d:
+            new = measure.save_result(res, d, "dell_inc_precision_5490_umm_6-7",
+                                      vendor="Dell Inc.", product="Precision 5490")[0]
+            old = measure.save_result(res, d, "dell_inc_precision_5490_umm_6-6")[0]
+            w.add_measurement(new)
+            self.assertEqual(w.vendor_entry.get_text(), "Dell Inc.")
+            self.assertEqual(w.product_entry.get_text(), "Precision 5490")
+            # The earlier measurement without the names, by its file name
+            w.clear_measurements()
+            w.vendor_entry.set_text("")
+            w.product_entry.set_text("")
+            w.add_measurement(old)
+            self.assertEqual(w.vendor_entry.get_text(), "Dell Inc.")
+            self.assertEqual(w.product_entry.get_text(), "Precision 5490")
+            # The detected target does not replace the names of the loaded
+            # measurement, the export is for the measured device
+            pcms = [devices.Pcm(0, 0, "sofhdadsp", "sof-hda-dsp", "HDA Analog")]
+            det = devices.Detection(pcms, [], pcms[0], None, "hw:0,0", None, "LENOVO",
+                                    "21AJS29M0Q")
+            with mock.patch.object(devices, "detect", return_value=det), \
+                    mock.patch.object(prep, "get_playback_drc", return_value=False):
+                w.on_detect()
+                self.assertTrue(self._wait(lambda: not w.busy))
+            self.assertEqual(w.vendor_entry.get_text(), "Dell Inc.")
+            # Without loaded measurements the target names are used
+            w.clear_measurements()
+            with mock.patch.object(devices, "detect", return_value=det), \
+                    mock.patch.object(prep, "get_playback_drc", return_value=False):
+                w.on_detect()
+                self.assertTrue(self._wait(lambda: not w.busy))
+            self.assertEqual(w.vendor_entry.get_text(), "LENOVO")
+            self.assertEqual(w.product_entry.get_text(), "21AJS29M0Q")
+            # An earlier measurement of another device whose names are not
+            # known: the names are asked, the names of the local device are
+            # not exported for it
+            other = measure.save_result(res, d, "lenovo_83jx_cubilux_ca7-2")[0]
+            w.add_measurement(other)
+            self.assertEqual(w.vendor_entry.get_text(), "")
+            self.assertEqual(w.product_entry.get_text(), "")
+            self.assertEqual(w.vendor_entry.get_placeholder_text(),
+                             "DMI sys_vendor (lenovo_83jx_cubilux_ca7-2)")
+            self.assertEqual(w.product_entry.get_placeholder_text(),
+                             "DMI product_name (lenovo_83jx_cubilux_ca7-2)")
+            with mock.patch.object(devices, "detect", return_value=det), \
+                    mock.patch.object(prep, "get_playback_drc", return_value=False):
+                w.on_detect()
+                self.assertTrue(self._wait(lambda: not w.busy))
+            self.assertEqual(w.vendor_entry.get_text(), "")
+            # Once entered, the other measurements of the device match them
+            w.vendor_entry.set_text("LENOVO")
+            w.product_entry.set_text("83JX")
+            w.add_measurement(measure.save_result(res, d, "lenovo_83jx_cubilux_ca7-3")[0])
+            self.assertEqual(w.product_entry.get_text(), "83JX")
+            self.assertEqual(w.vendor_entry.get_placeholder_text(), "DMI sys_vendor")
+            self.assertEqual(w.product_entry.get_placeholder_text(), "DMI product_name")
 
     def test_bad_measurement_file_is_skipped(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:

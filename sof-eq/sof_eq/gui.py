@@ -88,6 +88,9 @@ PLOT_TABS = [("measurement", "Measurement"), ("measured", "Design input"), ("tar
              ("equalized", "Equalized"), ("difference", "Difference")]
 
 
+DMI_VENDOR_HINT = "DMI sys_vendor"
+DMI_PRODUCT_HINT = "DMI product_name"
+
 class PlotArea(Gtk.DrawingArea):
     """Frequency response plot with a hover readout."""
 
@@ -168,6 +171,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         super().__init__(application=app, title="SOF EQ")
         self.set_default_size(1500, 900)
         self.detection: Optional[devices.Detection] = None
+        # The measurement file whose DMI names are in the vendor and product
+        # entries, they are then not replaced by the detected target's
+        self._dmi_meas: Optional[str] = None
+        self._export_dir: Optional[str] = None     # the last export folder, it has names
         # Drop-down entries before the PCMs, a "select" prompt
         self._dd_offset: Dict[Gtk.DropDown, int] = {}
         self.design: Optional[DesignResult] = None
@@ -259,9 +266,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = 0
         grid.attach(_heading("Device"), 0, r, 2, 1)
         r += 1
-        self.vendor_entry = Gtk.Entry(placeholder_text="DMI sys_vendor")
+        self.vendor_entry = Gtk.Entry(placeholder_text=DMI_VENDOR_HINT)
         r = self._grid_row(grid, r, "Vendor", self.vendor_entry)
-        self.product_entry = Gtk.Entry(placeholder_text="DMI product_name")
+        self.product_entry = Gtk.Entry(placeholder_text=DMI_PRODUCT_HINT)
         r = self._grid_row(grid, r, "Product", self.product_entry)
         self.endpoint_entry = Gtk.Entry(text="speaker")
         r = self._grid_row(grid, r, "Endpoint", self.endpoint_entry)
@@ -549,7 +556,43 @@ class SofEqWindow(Gtk.ApplicationWindow):
         row.append(check)
         self.meas_list.append(row)
         self.meas_rows.append((check, row, path))
+        self._dmi_from_measurement(path)
         self._on_meas_toggled()
+
+    def _dmi_from_measurement(self, path: str) -> None:
+        """Set the DMI vendor and product of the export from a measurement
+        file, its comment lines or its file name, so that a design of an
+        earlier measurement is exported with the names of the measured
+        device."""
+        cands = [(self.vendor_entry.get_text().strip(), self.product_entry.get_text().strip())]
+        if self.detection is not None:
+            cands.append((self.detection.vendor, self.detection.product))
+        dirs = [measure.DEFAULT_OUT_ROOT] + ([self._export_dir] if self._export_dir else [])
+        vendor, product, src = measure.measurement_dmi(path, cands, dirs)
+        name = os.path.basename(path)
+        self._dmi_meas = path
+        if not vendor:
+            # Not the device of the shown names, and its exact names are not
+            # known: the file name has them only in a sanitized form, with
+            # the microphone after them. Ask for them, an export with the
+            # names of another device would install its EQ for the wrong
+            # product.
+            mid = measure.meas_file_id(path)
+            self.vendor_entry.set_text("")
+            self.product_entry.set_text("")
+            self.vendor_entry.set_placeholder_text(f"{DMI_VENDOR_HINT} ({mid})")
+            self.product_entry.set_placeholder_text(f"{DMI_PRODUCT_HINT} ({mid})")
+            self.log(f"{name} has no DMI names, enter the exact Vendor and Product of the "
+                     f"measured device, e.g. from its /sys/devices/virtual/dmi/id/")
+            return
+        self.vendor_entry.set_placeholder_text(DMI_VENDOR_HINT)
+        self.product_entry.set_placeholder_text(DMI_PRODUCT_HINT)
+        if (vendor, product) == cands[0]:
+            return
+        self.vendor_entry.set_text(vendor)
+        self.product_entry.set_text(product)
+        how = "file" if src == "file" else "file name"
+        self.log(f"DMI {vendor} / {product} from the {how} of {name}")
 
     def clear_measurements(self) -> None:
         """Remove all measurement files from the list."""
@@ -557,6 +600,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         while (child := self.meas_list.get_first_child()) is not None:
             self.meas_list.remove(child)
         self.meas_rows = []
+        self._dmi_meas = None
         self._on_meas_toggled()
 
     def checked_measurements(self) -> List[str]:
@@ -681,10 +725,17 @@ class SofEqWindow(Gtk.ApplicationWindow):
             self._set_pcm_model(self.mic_dd, det.capture, det.mic,
                                 "(select the microphone)", "(no capture PCMs)")
             self._updating_devices = False
-            if det.vendor:
-                self.vendor_entry.set_text(det.vendor)
-            if det.product:
-                self.product_entry.set_text(det.product)
+            current = (self.vendor_entry.get_text().strip(),
+                       self.product_entry.get_text().strip())
+            if self._dmi_meas is not None and current != (det.vendor, det.product):
+                # The export is for the device of the loaded measurement
+                self.log(f"Keeping the DMI names of {os.path.basename(self._dmi_meas)}, "
+                         f"a new measurement is named for the target")
+            else:
+                if det.vendor:
+                    self.vendor_entry.set_text(det.vendor)
+                if det.product:
+                    self.product_entry.set_text(det.product)
             self._apply_capture_caps(det.rec_format, det.mic_channels)
             self.log(f"Target {target.name}: DMI {det.vendor or '?'} / {det.product or '?'}")
             self.log(f"Speaker {det.speaker_hw} ({det.speaker.reason if det.speaker else '-'}), "
@@ -712,8 +763,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self._updating_devices = False
         # The DMI names of the previous target would export its config if
         # the new target has none
-        self.vendor_entry.set_text("")
-        self.product_entry.set_text("")
+        if self._dmi_meas is None:
+            self.vendor_entry.set_text("")
+            self.product_entry.set_text("")
         self.log("Target changed, detect the devices again")
         self._update_buttons()
 
@@ -808,9 +860,11 @@ class SofEqWindow(Gtk.ApplicationWindow):
             calibration=self.cal_entry.get_text().strip() or None)
         data_dir = self.dir_entry.get_text().strip() or "."
         mic_pcm = devices.find_pcm(det.capture, mic)
-        parts = [devices.sanitize_id(s) for s in (self.vendor_entry.get_text(),
-                                                  self.product_entry.get_text())
-                 if devices.sanitize_id(s)]
+        # The measured device is the target, the entries may have the names
+        # of a loaded earlier measurement of another device
+        vendor = det.vendor or self.vendor_entry.get_text().strip()
+        product = det.product or self.product_entry.get_text().strip()
+        parts = [devices.sanitize_id(s) for s in (vendor, product) if devices.sanitize_id(s)]
         base_id = "_".join(parts + [devices.mic_tag(mic_pcm, mic)]) or "unknown"
         do_prep = self.prep_check.get_active()
 
@@ -828,7 +882,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
                         self._post_drc_state(target, card)
             res = measure.measure(target, cfg, log=self.log)
             meas_id = measure.unique_id(data_dir, base_id)
-            files = measure.save_result(res, data_dir, meas_id)
+            files = measure.save_result(res, data_dir, meas_id, vendor=vendor,
+                                        product=product)
             spec = measurement_spec(res.response, f"Measured frequency response: {meas_id}")
             png = os.path.join(data_dir, f"mls-{meas_id}.png")
             save_png(spec, png)
@@ -1003,6 +1058,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         dlg.select_folder(self, None, chosen)
 
     def _export_to(self, out: str, vendor: str, product: str, endpoint: str) -> None:
+        self._export_dir = out
         design = self.design
         blob_root = self.blobroot_entry.get_text().strip() or UCM_BLOB_ROOT
         target = self.target()

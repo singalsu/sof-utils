@@ -265,6 +265,89 @@ class TestMls(unittest.TestCase):
         self.assertLess(out.m_db[0, 0], -1.0)
 
 
+DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
+
+
+class TestDmi(unittest.TestCase):
+    def _save(self, d, meas_id, vendor="", product=""):
+        from sof_eq import measure
+        resp = mls.read_response_txt(os.path.join(DATA, "mls_synthetic_speaker.txt"))
+        res = measure.MeasureResult(resp, np.zeros((100, 1)))
+        return measure.save_result(res, d, meas_id, vendor=vendor, product=product)[0]
+
+    def test_names_in_the_measurement_file(self):
+        import tempfile
+        from sof_eq import measure
+        from sof_eq.generate import load_measurement
+        with tempfile.TemporaryDirectory() as d:
+            path = self._save(d, "dell_inc_precision_5490_umm_6", "Dell Inc.", "Präcision 5490")
+            self.assertEqual(measure.read_dmi(path), ("Dell Inc.", "Präcision 5490"))
+            self.assertEqual(measure.measurement_dmi(path),
+                             ("Dell Inc.", "Präcision 5490", "file"))
+            # The comment lines do not change the data
+            ref = load_measurement([os.path.join(DATA, "mls_synthetic_speaker.txt")],
+                                   verbose=False)
+            meas = load_measurement([path], verbose=False)
+            np.testing.assert_allclose(meas.f, ref.f)
+            np.testing.assert_allclose(meas.m_db, ref.m_db, atol=1e-3)
+            np.testing.assert_allclose(mls.read_response_txt(path).f, ref.f)
+            # Without the names no comment lines
+            plain = self._save(d, "x")
+            with open(plain) as fh:
+                self.assertFalse(fh.read().startswith("#"))
+            self.assertEqual(measure.read_dmi(plain), ("", ""))
+            self.assertEqual(measure.read_dmi(os.path.join(d, "missing.txt")), ("", ""))
+
+    def test_names_from_the_file_name(self):
+        import tempfile
+        from sof_eq import measure
+        cands = [("Dell", "Inc Precision"), ("Dell Inc.", "Precision 5490"), ("ACME", "L1")]
+        self.assertEqual(measure.dmi_from_name("a/mls-dell_inc_precision_5490_umm_6-2.txt",
+                                               cands), ("Dell Inc.", "Precision 5490"))
+        self.assertEqual(measure.dmi_from_name("mls-acme_l1.txt", cands), ("ACME", "L1"))
+        # A longer product does not match its prefix
+        self.assertEqual(measure.dmi_from_name("mls-acme_l10_umm_6.txt", cands), ("", ""))
+        self.assertEqual(measure.dmi_from_name("mls-other_umm_6.txt", cands), ("", ""))
+        with tempfile.TemporaryDirectory() as d:
+            # An earlier measurement without the names, the distortion sweep
+            # of the same device has them
+            old = self._save(d, "dell_inc_precision_5490_umm_6-6")
+            self.assertEqual(measure.measurement_dmi(old), ("", "", ""))
+            with open(os.path.join(d, "thd-dell_inc_precision_5490_umm_6.csv"), "w") as fh:
+                fh.write("# sof-eq thd: metric=thdn\n# vendor: Dell Inc.\n"
+                         "# product: Precision 5490\nfreq_hz\n")
+            self.assertEqual(measure.known_dmi(d), [("Dell Inc.", "Precision 5490")])
+            self.assertEqual(measure.measurement_dmi(old),
+                             ("Dell Inc.", "Precision 5490", "name"))
+            self.assertEqual(measure.measurement_dmi(os.path.join(d, "mls-acme_l1.txt"),
+                                                     [("ACME", "L1")]), ("ACME", "L1", "name"))
+
+    def test_names_from_exports(self):
+        import io
+        import tarfile
+        import tempfile
+        from sof_eq import measure
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as out:
+            lenovo = self._save(d, "lenovo_21ajs29m0q_umm_6-14")
+            rvp = self._save(d, "intel_corporation_panther_lake_client_platform_umm_6")
+            # A UCM2 output tree of an earlier design
+            os.makedirs(os.path.join(out, "product_configs", "LENOVO"))
+            open(os.path.join(out, "product_configs", "LENOVO", "21AJS29M0Q.conf"), "w").close()
+            # A tarball export in the data folder
+            with tarfile.open(os.path.join(d, "speaker_x_ucm2.tar.gz"), "w:gz") as tf:
+                info = tarfile.TarInfo(
+                    "product_configs/Intel Corporation/Panther Lake Client Platform.conf")
+                tf.addfile(info, io.BytesIO(b""))
+            self.assertEqual(measure.known_dmi(d, out),
+                             [("Intel Corporation", "Panther Lake Client Platform"),
+                              ("LENOVO", "21AJS29M0Q")])
+            self.assertEqual(measure.measurement_dmi(lenovo, dirs=[out]),
+                             ("LENOVO", "21AJS29M0Q", "name"))
+            self.assertEqual(measure.measurement_dmi(lenovo, dirs=[]), ("", "", ""))
+            self.assertEqual(measure.measurement_dmi(rvp, dirs=[])[:2],
+                             ("Intel Corporation", "Panther Lake Client Platform"))
+
+
 class TestDevices(unittest.TestCase):
     def test_pick_speaker(self):
         spk = devices.pick_speaker(devices.parse_pcm_list(APLAY_L))
