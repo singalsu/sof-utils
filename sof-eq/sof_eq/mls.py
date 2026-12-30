@@ -208,9 +208,12 @@ def calc_response(ref: np.ndarray, meas: np.ndarray, fs: int = FS, t_win: float 
     return MlsResponse(f, m_db, impulse=b)
 
 
-def write_response_txt(path: str, resp: MlsResponse) -> None:
-    """Write the [freq, resp...] text file of sof_mls_freq_resp.m."""
-    with open(path, "w", encoding="ascii") as fh:
+def write_response_txt(path: str, resp: MlsResponse, header: Sequence[str] = ()) -> None:
+    """Write the [freq, resp...] text file of sof_mls_freq_resp.m, with the
+    ``header`` lines as # comments before the data, e.g. the DMI names."""
+    with open(path, "w", encoding="utf-8") as fh:
+        for line in header:
+            fh.write(f"# {line}\n")
         for i, fi in enumerate(resp.f):
             fh.write(f"{fi:10.3f}" + "".join(f", {v:8.3f}" for v in resp.m_db[i, :]) + "\n")
 

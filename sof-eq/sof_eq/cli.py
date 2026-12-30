@@ -77,8 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true", help="show the devices and exit")
 
     p = sub.add_parser("design", help="design the EQ from measurement files")
-    p.add_argument("--vendor", required=True, help="DMI sys_vendor, e.g. ACME")
-    p.add_argument("--product", required=True, help="DMI product_name, e.g. LAPTOP-1")
+    p.add_argument("--vendor", help="DMI sys_vendor, e.g. ACME (default: from the "
+                   "measurement files)")
+    p.add_argument("--product", help="DMI product_name, e.g. LAPTOP-1 (default: from the "
+                   "measurement files)")
     p.add_argument("meas", nargs="+", help="[freq, resp...] measurement text files")
     _add_design_args(p)
     p.add_argument("--ssh", metavar="USER@HOST", help="the device whose installed product "
@@ -158,7 +160,10 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
                                 speaker_channels=args.speaker_channels, mic_channels=nch,
                                 rec_format=rec_fmt, calibration=args.cal)
     result = measure.measure(target, cfg)
-    for fn in measure.save_result(result, args.dir, meas_id):
+    dmi_vendor = getattr(args, "vendor", None) or vendor
+    dmi_product = getattr(args, "product", None) or product
+    for fn in measure.save_result(result, args.dir, meas_id, vendor=dmi_vendor or "",
+                                  product=dmi_product or ""):
         print(f"Wrote {fn}")
     if not args.no_plots:
         from .plot import measurement_spec
@@ -170,14 +175,47 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
     return os.path.join(args.dir, f"mls-{meas_id}.txt")
 
 
+def _dmi_from_measurements(args, meas: List[str]) -> bool:
+    """Fill the missing --vendor and --product from the DMI names of the
+    measurement files, see measure.measurement_dmi(). The files must agree.
+    False with an error message if the names are not known."""
+    from .measure import DEFAULT_OUT_ROOT, measurement_dmi
+
+    found = {}
+    for fn in meas:
+        vendor, product, src = measurement_dmi(fn, [(args.vendor or "", args.product or "")],
+                                               dirs=(args.out, DEFAULT_OUT_ROOT))
+        if vendor:
+            found.setdefault((vendor, product), []).append((fn, src))
+    if len(found) > 1:
+        names = "; ".join(f"{v} / {p} ({os.path.basename(f[0][0])})"
+                          for (v, p), f in found.items())
+        print(f"The measurements are of different devices: {names}, use --vendor and "
+              "--product", file=sys.stderr)
+        return False
+    if not found:
+        print("DMI vendor and product are needed, the measurement files do not have them, "
+              "use --vendor and --product", file=sys.stderr)
+        return False
+    (vendor, product), files = next(iter(found.items()))
+    if (args.vendor and args.vendor != vendor) or (args.product and args.product != product):
+        print(f"The measurements are of {vendor} / {product}, use both --vendor and "
+              "--product to override", file=sys.stderr)
+        return False
+    args.vendor, args.product = vendor, product
+    how = "file name" if all(src == "name" for _f, src in files) else "measurement file"
+    print(f"DMI          : {vendor} / {product} (from the {how})")
+    return True
+
+
 def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     """Design the EQ and write the blobs."""
     from .generate import FirOptions, generate
     from .ucm_conf import install_hint
 
     if not args.vendor or not args.product:
-        print("DMI vendor and product are needed, use --vendor and --product", file=sys.stderr)
-        return 2
+        if not _dmi_from_measurements(args, meas):
+            return 2
     opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):

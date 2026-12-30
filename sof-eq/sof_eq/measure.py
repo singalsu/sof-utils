@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Callable, List, Optional
+from typing import Callable, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -178,14 +178,20 @@ def measure(target: Target, cfg: MeasureConfig,
     return MeasureResult(resp, captures, levels, warnings, capture_bits=bits)
 
 
-def save_result(result: MeasureResult, data_dir: str, meas_id: str, fs: int = mls.FS) -> List[str]:
+def save_result(result: MeasureResult, data_dir: str, meas_id: str, fs: int = mls.FS,
+                vendor: str = "", product: str = "") -> List[str]:
     """Write mls-<id>.txt, mls-<id>.wav and mls-ref.wav into ``data_dir``.
-    Returns the written paths."""
+    The text file gets the DMI ``vendor`` and ``product`` names of the
+    device as comment lines, see :func:`read_dmi`. Returns the written
+    paths."""
     os.makedirs(data_dir, exist_ok=True)
     txt = os.path.join(data_dir, f"mls-{meas_id}.txt")
     wav = os.path.join(data_dir, f"mls-{meas_id}.wav")
     ref = os.path.join(data_dir, "mls-ref.wav")
-    mls.write_response_txt(txt, result.response)
+    header = []
+    if vendor and product:
+        header = [f"{DMI_VENDOR_KEY}: {vendor}", f"{DMI_PRODUCT_KEY}: {product}"]
+    mls.write_response_txt(txt, result.response, header)
     with open(wav, "wb") as fh:
         fh.write(encode_wav(result.captures, fs, result.capture_bits))
     with open(ref, "wb") as fh:
@@ -202,3 +208,135 @@ def unique_id(data_dir: str, base: str) -> str:
         cand = f"{base}-{n}"
         n += 1
     return cand
+
+
+# The DMI names of the measured device in the comment lines of mls-<id>.txt.
+# The thd-<id>.csv files of the distortion sweep use "vendor" and "product".
+DMI_VENDOR_KEY = "sys_vendor"
+DMI_PRODUCT_KEY = "product_name"
+_DMI_KEYS = {DMI_VENDOR_KEY: 0, "vendor": 0, DMI_PRODUCT_KEY: 1, "product": 1}
+
+
+def read_dmi(path: str) -> Tuple[str, str]:
+    """The DMI (sys_vendor, product_name) of the comment lines at the start
+    of a measurement file, empty strings if it has none or it cannot be
+    read."""
+    names = ["", ""]
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if not line.startswith("#"):
+                    break
+                key, sep, value = line[1:].strip().partition(": ")
+                if sep and key in _DMI_KEYS:
+                    names[_DMI_KEYS[key]] = value.strip()
+    except OSError:
+        pass
+    return names[0], names[1]
+
+
+def _sanitize_id(s: str) -> str:
+    from .devices import sanitize_id
+    return sanitize_id(s)
+
+
+def meas_file_id(path: str) -> str:
+    """The id of a measurement file name, e.g. dell_inc_precision_5490_umm_6-2
+    of mls-dell_inc_precision_5490_umm_6-2.txt."""
+    stem = os.path.splitext(os.path.basename(path))[0]
+    for prefix in ("mls-", "thd-"):
+        if stem.startswith(prefix):
+            return stem[len(prefix):]
+    return stem
+
+
+# The default output tree of the design, its product configs have the names
+DEFAULT_OUT_ROOT = "ucm2_blobs_sof"
+
+
+def _conf_dmi(rel: str) -> Optional[Tuple[str, str]]:
+    """The DMI names of a product config path, product_configs/<sys_vendor>/
+    <product_name>.conf, or None."""
+    parts = rel.replace("\\", "/").split("/")
+    if len(parts) >= 3 and parts[-3] == "product_configs" and parts[-1].endswith(".conf"):
+        product = parts[-1][:-len(".conf")]
+        if parts[-2] and product:
+            return parts[-2], product
+    return None
+
+
+def known_dmi(*dirs: str) -> List[Tuple[str, str]]:
+    """The exact DMI names known in ``dirs``: the comment lines of the
+    mls-*.txt and thd-*.csv measurement files, the product configs of a
+    UCM2 output tree, product_configs/<sys_vendor>/<product_name>.conf, and
+    the product configs in the *_ucm2.tar.gz exports."""
+    found: List[Tuple[str, str]] = []
+
+    def add(dmi) -> None:
+        if dmi and all(dmi) and dmi not in found:
+            found.append(dmi)
+
+    for d in dirs:
+        try:
+            names = sorted(os.listdir(d))
+        except OSError:
+            continue
+        for fn in names:
+            path = os.path.join(d, fn)
+            if (fn.startswith("mls-") and fn.endswith(".txt")) or \
+                    (fn.startswith("thd-") and fn.endswith(".csv")):
+                add(read_dmi(path))
+            elif fn.endswith("_ucm2.tar.gz"):
+                import tarfile
+                try:
+                    with tarfile.open(path, "r:gz") as tf:
+                        for name in tf.getnames():
+                            add(_conf_dmi(name))
+                except (OSError, tarfile.TarError, EOFError):
+                    pass
+        confs = os.path.join(d, "product_configs")
+        try:
+            vendors = sorted(os.listdir(confs))
+        except OSError:
+            continue
+        for vendor in vendors:
+            try:
+                files = sorted(os.listdir(os.path.join(confs, vendor)))
+            except OSError:
+                continue
+            for fn in files:
+                add(_conf_dmi(f"product_configs/{vendor}/{fn}"))
+    return found
+
+
+def dmi_from_name(path: str, candidates: Iterable[Tuple[str, str]]) -> Tuple[str, str]:
+    """The candidate DMI names whose sanitized form starts the id of the file
+    name, as the measure command and the user interface name the files,
+    e.g. ("Dell Inc.", "Precision 5490") for mls-dell_inc_precision_5490_umm_6-2.txt.
+    The file name alone does not have the exact names, the case and the
+    punctuation are lost. The longest match wins, empty strings if none."""
+    mid = meas_file_id(path)
+    best = ("", "")
+    best_len = 0
+    for vendor, product in candidates:
+        if not vendor or not product:
+            continue
+        pre = f"{_sanitize_id(vendor)}_{_sanitize_id(product)}"
+        if (mid == pre or mid.startswith(pre + "_") or mid.startswith(pre + "-")) and \
+                len(pre) > best_len:
+            best, best_len = (vendor, product), len(pre)
+    return best
+
+
+def measurement_dmi(path: str, candidates: Iterable[Tuple[str, str]] = (),
+                    dirs: Iterable[str] = (DEFAULT_OUT_ROOT,)) -> Tuple[str, str, str]:
+    """The DMI (sys_vendor, product_name) of a measurement file and where
+    they come from: its comment lines ("file"), else its file name matched
+    against ``candidates`` and the names known in its directory and
+    ``dirs``, see :func:`known_dmi` ("name"). Empty strings if not known."""
+    vendor, product = read_dmi(path)
+    if vendor and product:
+        return vendor, product, "file"
+    cands = list(candidates) + known_dmi(os.path.dirname(path) or ".", *dirs)
+    vendor, product = dmi_from_name(path, cands)
+    return (vendor, product, "name") if vendor else ("", "", "")

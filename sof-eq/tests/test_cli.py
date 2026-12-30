@@ -128,6 +128,34 @@ class TestCli(unittest.TestCase):
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
 
 
+    def test_design_names_from_the_measurements(self):
+        import numpy as np
+        from sof_eq import measure, mls
+        resp = mls.read_response_txt(os.path.join(DATA, "mls_synthetic_speaker.txt"))
+        res = measure.MeasureResult(resp, np.zeros((100, 1)))
+        with tempfile.TemporaryDirectory() as d:
+            m1 = measure.save_result(res, d, "acme_laptop_1_umm_6", vendor="ACME",
+                                     product="LAPTOP-1")[0]
+            m2 = measure.save_result(res, d, "acme_laptop_1_umm_6-2")[0]
+            out = os.path.join(d, "out")
+            with contextlib.redirect_stdout(io.StringIO()) as so:
+                rc = main(["design", "--out", out, m1, m2])
+            self.assertIn(rc, (0, 1))
+            self.assertIn("DMI          : ACME / LAPTOP-1 (from the measurement file)",
+                          so.getvalue())
+            self.assertTrue(os.path.isfile(os.path.join(out, "product_configs", "ACME",
+                                                        "LAPTOP-1.conf")))
+            # Measurements of different devices need the names
+            m3 = measure.save_result(res, d, "other", vendor="Other", product="X")[0]
+            with contextlib.redirect_stderr(io.StringIO()) as se:
+                self.assertEqual(main(["design", "--out", out, m1, m3]), 2)
+            self.assertIn("different devices", se.getvalue())
+            # Without any names
+            m4 = measure.save_result(res, os.path.join(d, "x"), "y")[0]
+            with contextlib.redirect_stderr(io.StringIO()) as se:
+                self.assertEqual(main(["design", "--out", out, m4]), 2)
+            self.assertIn("use --vendor and --product", se.getvalue())
+
     def test_design_highpass_only(self):
         with tempfile.TemporaryDirectory() as d:
             out = io.StringIO()

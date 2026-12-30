@@ -107,6 +107,7 @@ same as with the Octave tools.
 
 # Measure only, then design from one or more measurements:
 ./sof-eq measure --prep --dir data
+./sof-eq design --plots data data/mls-*.txt
 ./sof-eq design --vendor ACME --product LAPTOP-1 --plots data data/mls-*.txt
 
 # Measure a device over SSH:
@@ -127,7 +128,25 @@ same as with the Octave tools.
 
 The vendor and product names are the DMI `sys_vendor` and `product_name`
 values of the device (`/sys/devices/virtual/dmi/id/`), `run` reads them
-from the measured device. The design writes:
+from the measured device. `measure`, `run` and the user interface write
+them as `# sys_vendor:` and `# product_name:` comment lines into
+`mls-<id>.txt`, and `design` without `--vendor` and `--product`, and the
+user interface when a measurement is loaded, take them from there, so a
+design of an earlier measurement gets the names of the measured device.
+The file name has only a sanitized form of the names, e.g.
+`dell_inc_precision_5490` of `Dell Inc.` and `Precision 5490`, so an older
+file without the comment lines is matched by its name against the exact
+names known elsewhere: the other measurements and the `thd-<id>.csv` files
+in its folder, the product configs of `ucm2_blobs_sof` and the `--out`
+tree, and the `*_ucm2.tar.gz` exports in these folders. In the user
+interface also the Vendor and Product fields, the detected device and the
+last export folder. If the exact names are not found, the user interface
+clears the Vendor and Product fields, shows the file name id in their
+hints and asks for the names, instead of keeping the names of another
+device. The names
+of a loaded measurement are kept when the devices are detected, a new
+measurement is named for the detected device.
+The design writes:
 
 ```
 ucm2_blobs_sof/ipc4/eq_iir/<endpoint>_<vendor>_<product>_iir.bin
