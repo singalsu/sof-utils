@@ -35,8 +35,9 @@ same as with the Octave tools.
   restored, UCM sets them again when the device is enabled the next time.
 - **Microphone calibration** files (`--cal`) with `<Hz> <dB>` lines, covering at least
   100 Hz - 12 kHz.
-- **EQ design**: a fixed 2nd order high-pass at 80 Hz (`--highpass HZ`,
-  GUI: High-pass) and three IIR biquads (`--n-bq N`, GUI: Fitted IIR
+- **EQ design**: a fixed 2nd order high-pass two octaves under the bass
+  -3 dB point of the measurement, see below, or at 80 Hz without it
+  (`--highpass HZ`, GUI: High-pass) and three IIR biquads (`--n-bq N`, GUI: Fitted IIR
   biquads, 0 for the high-pass only)
   fitted with the Levy equation error method and Steiglitz-McBride
   iterations on a frequency warped axis, then a 63 tap minimum phase FIR
@@ -54,7 +55,15 @@ same as with the Octave tools.
   at its level there, e.g. to leave the bass alone or when the microphone
   response is not reliable at high frequencies. The FIR band is limited to
   the same range. The IIR fit band alone does not do that, the fit follows
-  the target with a lower weight from 100 Hz up to 12 kHz.
+  the target with a lower weight from 100 Hz up to 12 kHz. The IIR fit band
+  starts an octave under the bass -3 dB point of the smoothed measurement,
+  the lowest frequency where it reaches 3 dB under its level at 1 kHz, but
+  not under the lowest measured frequency (`--fit-from HZ` to set it; GUI:
+  IIR fit from), and the high-pass is two octaves under it, e.g. 203 Hz and
+  102 Hz for a speaker with the -3 dB point at 407 Hz. The fit then does
+  not spend its biquads on the bass the speaker does not play, and the EQ
+  does not pass the bass under the speaker's range. The user interface
+  sets both fields when the measurements are loaded, measured or checked.
 - **Level setting**: the IIR and FIR levels and the biquad scaling use the
   IEC 60268-1 simulated programme signal at 0 dBFS peak, the EQ output
   stays 1 dB under full scale by default (`--headroom DB`; GUI: Headroom,

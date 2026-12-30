@@ -62,7 +62,14 @@ class TestGui(unittest.TestCase):
         self.assertEqual([c.label.split(" (")[0] for c in spec.curves],
                          ["Measurement", "Smoothed", "Target"])
         self.assertTrue(spec.curves[2].reference)
-        from sof_eq.generate import load_measurement, smoothed_measurement
+        # The IIR fit starts an octave and the high-pass is two octaves under
+        # the bass -3 dB point
+        from sof_eq.generate import auto_bass, load_measurement, smoothed_measurement
+        bass = auto_bass(load_measurement([MEAS], verbose=False))
+        self.assertIsNotNone(bass.corner)
+        self.assertEqual(self.win.fmin_spin.get_value(), bass.fit_from)
+        self.assertEqual(self.win.hp_spin.get_value(), bass.highpass)
+        self.assertEqual(bass.highpass, round(bass.corner / 4))
         # The smoothed response is at 0 dB at 1 kHz, the measured one is
         # moved by the same offset
         import numpy as np
@@ -78,7 +85,7 @@ class TestGui(unittest.TestCase):
         def target_at(hz):
             c = self.win.plots["measured"].spec.curves[2]
             return float(np.interp(hz, c.x, c.y))
-        hp = 80.0
+        hp = bass.highpass
         self.assertAlmostEqual(target_at(hp), -3.0, delta=0.5)
         self.win.hp_spin.set_value(2 * hp)
         self.assertAlmostEqual(target_at(2 * hp), -3.0, delta=0.5)
@@ -104,7 +111,8 @@ class TestGui(unittest.TestCase):
         self.assertFalse(w.design.eq.enable_fir)
         buf = w.summary_view.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
-        self.assertIn("IIR: HP2 80 Hz only, no fitted biquads", text)
+        hp = w.hp_spin.get_value()
+        self.assertIn(f"IIR: HP2 {hp:g} Hz only, no fitted biquads", text)
         self.assertIn("FIR: pass-through", text)
         # A flat EQ above the high-pass, as heard and at 1 kHz
         self.assertAlmostEqual(w.design.loudness_db, w.design.gain_1k_db, delta=0.5)
@@ -223,7 +231,10 @@ class TestGui(unittest.TestCase):
         opt, fir, headroom, crest = self.win._design_options()
         self.assertEqual(headroom, 0)
         self.assertEqual(crest, 3.0)
-        self.assertEqual(opt.highpass, 80)
+        # The high-pass of the loaded measurement, see auto_bass()
+        from sof_eq.generate import auto_bass, load_measurement
+        self.assertEqual(opt.highpass,
+                         auto_bass(load_measurement([MEAS], verbose=False)).highpass)
         self.assertIsNone(opt.f_correct_lo)
         self.assertIsNone(opt.f_correct_hi)
         self.win.hp_spin.set_value(120)

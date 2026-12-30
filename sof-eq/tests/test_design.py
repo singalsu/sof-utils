@@ -331,3 +331,53 @@ class TestNames(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+class TestFitFrom(unittest.TestCase):
+    """The automatic IIR fit start from the bass -3 dB point."""
+
+    @staticmethod
+    def _response(f, corner, dip_hz=None):
+        # 2nd order high-pass at ``corner`` (-3 dB there), optionally a
+        # 6 dB dip between it and 1 kHz
+        f = np.asarray(f, dtype=float)
+        x = (f / corner) ** 2
+        m = 10 * np.log10(x ** 2 / (1 + x ** 2))
+        if dip_hz:
+            m = m - 6.0 * np.exp(-(np.log2(f / dip_hz) / 0.1) ** 2)
+        return m
+
+    def test_bass_corner(self):
+        f = np.geomspace(20, 20000, 2000)
+        m = self._response(f, 300.0)
+        m_ref = np.interp(1000.0, f, m)
+        c = generate.bass_corner_hz(f, m + 5.0, f_lo=100.0)
+        # -3 dB from the level at 1 kHz, near the filter corner
+        self.assertAlmostEqual(float(np.interp(c, f, m)) - m_ref, -3.0, places=2)
+        self.assertTrue(295.0 < c < 305.0)
+        # A dip between the corner and 1 kHz does not move it
+        self.assertAlmostEqual(generate.bass_corner_hz(f, self._response(f, 300.0, 600.0),
+                                                       f_lo=100.0), c, delta=1.0)
+        # Already flat at the lowest measured frequency
+        self.assertIsNone(generate.bass_corner_hz(f, self._response(f, 30.0), f_lo=100.0))
+
+    def test_auto_bass(self):
+        f = np.geomspace(100, 20000, 500)
+        bass = generate.auto_bass(generate.Measurement(f, self._response(f, 400.0)))
+        self.assertAlmostEqual(bass.fit_from, round(bass.corner / 2))
+        self.assertAlmostEqual(bass.highpass, round(bass.corner / 4))
+        self.assertTrue(200 < bass.fit_from < 220)
+        self.assertTrue(95 < bass.highpass < 110)
+        self.assertIn("two octaves under the bass -3 dB point", bass.describe())
+        # The fit does not start under the lowest measured frequency, the
+        # high-pass may be under it
+        bass = generate.auto_bass(generate.Measurement(f, self._response(f, 150.0)))
+        self.assertEqual(bass.fit_from, 100.0)
+        self.assertAlmostEqual(bass.highpass, round(bass.corner / 4))
+        # Not 3 dB down at the lowest measured frequency: the default high-pass
+        bass = generate.auto_bass(generate.Measurement(f, self._response(f, 30.0)))
+        self.assertIsNone(bass.corner)
+        self.assertEqual((bass.fit_from, bass.highpass), (100.0, generate.DEFAULT_HIGHPASS_HZ))
+        self.assertIn("no bass -3 dB point", bass.describe())
+        # The corner is at most 1 kHz, the fit start at most 500 Hz
+        bass = generate.auto_bass(generate.Measurement(f, self._response(f, 5000.0)))
+        self.assertTrue(bass.corner <= 1000.0 and bass.fit_from <= 500.0)
