@@ -52,12 +52,12 @@ class TestGenerate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        # The crest factor 2, the 12 dB maximum boost and the FIR Kaiser
-        # window beta 10 of the SOF Octave tool, for the comparison with its
-        # reference design
+        # The crest factor 2, the 12 dB maximum boost, the 1/3 octave fit
+        # target smoothing and the FIR Kaiser window beta 10 of the SOF
+        # Octave tool, for the comparison with its reference design
         cls.res = generate.generate("ACME", "LAPTOP-1", "speaker", MEAS,
                                     out_root=cls.tmp.name, verbose=False, crest=2.0,
-                                    opt=generate.LevySmOptions(max_boost=12.0),
+                                    opt=generate.LevySmOptions(max_boost=12.0, noct=1 / 3),
                                     fir_opt=generate.FirOptions(beta=10.0))
 
     @classmethod
@@ -198,6 +198,20 @@ class TestLevySm(unittest.TestCase):
         z, p, k, _info = levy_sm_fit(f, d, 48000, LevySmOptions(fmax=20000))
         _w, h = signal.freqz_zpk(z, p, k, worN=[1000, 16000], fs=48000)
         self.assertLess(20 * np.log10(abs(h[1]) / abs(h[0])), -6)
+
+
+    def test_narrow_detail_is_not_fitted_with_a_high_q(self):
+        # A narrow dip of the correction, 0.1 octave standard deviation, is
+        # fitted with a zero Q of about 6 with the 1/3 octave smoothing of
+        # the Octave tool, under 4.5 with the 1/2 octave smoothing
+        from sof_eq.levy_sm import LevySmOptions, levy_sm_fit
+        f = np.logspace(np.log10(20), np.log10(20000), 1000)
+        d = (np.interp(np.log(f), np.log([20, 300, 3000, 20000]), [0, 6, 0, 0])
+             - 5 * np.exp(-0.5 * (np.log2(f / 4500) / 0.1) ** 2))
+        z, p, _k, _info = levy_sm_fit(f, d, 48000, LevySmOptions(highpass=100))
+        for r in (z, p):
+            s = np.log(r[r.imag > 0]) * 48000
+            self.assertLess(np.max(np.abs(s) / (-2 * s.real)), 4.5)
 
 
 class TestMeasurementFile(unittest.TestCase):

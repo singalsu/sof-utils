@@ -51,6 +51,9 @@ same as with the Octave tools.
   over the mid band level (`--max-boost DB`, GUI: Max boost; a larger boost
   costs loudness, the EQ level is lowered for it) and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.
+  The IIR is fitted to the 1/2 octave smoothed correction, so that it
+  does not spend its biquads on narrow, high Q details of the response
+  that change with the microphone position.
   With `--correct-from HZ` and `--correct-up-to HZ` (GUI: Correct) the EQ
   does not correct below and above those frequencies, the target is held
   at its level there, e.g. to leave the bass alone or when the microphone
