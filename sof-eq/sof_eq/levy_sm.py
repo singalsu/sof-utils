@@ -27,6 +27,7 @@ class LevySmOptions:
 
     n_bq: int = 3                 # number of biquads to fit, order 2 * n_bq
     highpass: float = 80.0        # fixed HP2 frequency in Hz
+    lowpass: float = 10000.0      # LP2 frequency of the EQ target in Hz, not in the IIR
     fixed: Optional[List[List[float]]] = None  # fixed rows, default the HP2 at highpass
     fmin: float = 150.0           # fit band in Hz, weight 1
     fmax: float = 8000.0

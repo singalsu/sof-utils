@@ -127,21 +127,22 @@ def load_measurement(files: Union[str, Sequence[str]], verbose: bool = True) -> 
     return Measurement(f_ref, np.mean(stack, axis=0), len(stack))
 
 
-def smoothed_measurement(meas: Measurement, highpass: float = 80.0
+def smoothed_measurement(meas: Measurement, highpass: float = 80.0, lowpass: float = 10000.0
                          ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """The measurement as the EQ design uses it, before the design: the
     response on the log frequency grid of the design, its smoothed version
-    and the default target response with the ``highpass``, (f, m_db,
-    m_db_s, t_db), the same as the design plots show."""
-    eq = base_design(meas, highpass=highpass)
+    and the target response with the ``highpass`` and the ``lowpass``, (f,
+    m_db, m_db_s, t_db), the same as the design plots show."""
+    eq = base_design(meas, highpass=highpass, lowpass=lowpass)
     preprocess_responses(eq)
     return eq.f, eq.m_db, eq.m_db_s, parametric_target_db(eq)
 
 
 def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
-                highpass: float = 80.0) -> EqDesign:
+                highpass: float = 80.0, lowpass: float = 10000.0) -> EqDesign:
     """Equalizer setup of sof_ucm2_eq_generate.m for a measurement. The
-    target high-pass is at ``highpass`` Hz, as the fixed HP2 of the IIR."""
+    target high-pass is at ``highpass`` Hz, as the fixed HP2 of the IIR,
+    and the target low-pass at ``lowpass`` Hz."""
     if fir_opt is None:
         fir_opt = FirOptions()
     eq = EqDesign()
@@ -155,7 +156,7 @@ def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
     eq.iir_scaling = "program_noise"
     # Keep the corrected response band-limited so the fit does not chase
     # noise below the speaker's useful range or brighten the top octave.
-    eq.parametric_target_response = [[PEQ_HP2, highpass, 0, 0], [PEQ_LP2, 10000, 0, 0]]
+    eq.parametric_target_response = [[PEQ_HP2, highpass, 0, 0], [PEQ_LP2, lowpass, 0, 0]]
     eq.raw_f = np.asarray(meas.f, dtype=float)
     eq.raw_m_db = np.asarray(meas.m_db, dtype=float)
     # FIR for the mid band residual correction after the IIR
@@ -188,7 +189,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     # correct, it is then a pass-through, as with the FIR length 0
     fir_off = fir_opt.fmin >= fir_opt.fmax or fir_opt.length == 0
     x_psn = program_noise(48e3, 60.0, crest, 1)
-    eq0 = base_design(meas, fir_opt, opt.highpass)
+    eq0 = base_design(meas, fir_opt, opt.highpass, opt.lowpass)
     eq0.norm_program_noise_crest = crest
     eq0.peq = opt.fixed_rows()
     eq0.enable_fir = False
@@ -198,7 +199,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
         for i, pp in enumerate(p[p.imag >= 0]):
             print(f"  IIR pole {i + 1}: f={abs(np.angle(pp)) * eq0.fs / (2 * np.pi):7.1f} Hz  "
                   f"r={abs(pp):.4f}")
-    eq = base_design(meas, fir_opt, opt.highpass)
+    eq = base_design(meas, fir_opt, opt.highpass, opt.lowpass)
     eq.enable_fir = not fir_off
     eq.norm_program_noise_margin_db = headroom_db
     eq.norm_program_noise_crest = crest
