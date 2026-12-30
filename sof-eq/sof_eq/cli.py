@@ -46,8 +46,13 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fir-length", type=int, default=63, metavar="N",
                    help="FIR taps, odd and at least 15, 0 for a pass-through FIR "
                         "(default: 63)")
-    p.add_argument("--highpass", type=float, default=80.0, metavar="HZ",
-                   help="fixed IIR high-pass and target high-pass frequency (default: 80)")
+    p.add_argument("--highpass", type=float, metavar="HZ",
+                   help="fixed IIR high-pass and target high-pass frequency (default: two "
+                        "octaves under the bass -3 dB point of the smoothed measurement, "
+                        "80 without it)")
+    p.add_argument("--fit-from", type=float, metavar="HZ",
+                   help="start of the IIR fit band (default: an octave under the bass -3 dB "
+                        "point of the smoothed measurement)")
     p.add_argument("--lowpass", type=float, default=10000.0, metavar="HZ",
                    help="target low-pass frequency, higher for a flat target up to higher "
                         "frequencies (default: 10000)")
@@ -219,7 +224,32 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if not args.vendor or not args.product:
         if not _dmi_from_measurements(args, meas):
             return 2
-    opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass, lowpass=args.lowpass,
+    fit_from, highpass = args.fit_from, args.highpass
+    if fit_from is None or highpass is None:
+        from .generate import auto_bass, load_measurement
+        try:
+            bass = auto_bass(load_measurement(meas, verbose=False))
+        except (OSError, ValueError) as e:
+            print(f"Cannot read the measurements: {e}", file=sys.stderr)
+            return 2
+        if bass.corner is None:
+            print("Bass -3 dB   : not in the measured band")
+        else:
+            print(f"Bass -3 dB   : {bass.corner:.0f} Hz")
+        if fit_from is None:
+            fit_from = bass.fit_from
+            print(f"IIR fit from : {fit_from:g} Hz")
+        if highpass is None:
+            highpass = bass.highpass
+            print(f"High-pass    : {highpass:g} Hz")
+    if not 0 < fit_from < 8000:
+        print("The IIR fit start must be between 0 and 8000 Hz", file=sys.stderr)
+        return 2
+    if not 0 < highpass < 24000:
+        print("The high-pass must be between 0 and 24000 Hz", file=sys.stderr)
+        return 2
+    opt = LevySmOptions(n_bq=args.n_bq, highpass=highpass, lowpass=args.lowpass,
+                        fmin=fit_from,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):
         print("The FIR length must be odd and at least 15, or 0 for no FIR", file=sys.stderr)

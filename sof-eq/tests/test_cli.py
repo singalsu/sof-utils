@@ -143,6 +143,8 @@ class TestCli(unittest.TestCase):
             self.assertIn(rc, (0, 1))
             self.assertIn("DMI          : ACME / LAPTOP-1 (from the measurement file)",
                           so.getvalue())
+            self.assertRegex(so.getvalue(), r"Bass -3 dB   : \d+ Hz\nIIR fit from : \d+ Hz\n"
+                                            r"High-pass    : \d+ Hz")
             self.assertTrue(os.path.isfile(os.path.join(out, "product_configs", "ACME",
                                                         "LAPTOP-1.conf")))
             # Measurements of different devices need the names

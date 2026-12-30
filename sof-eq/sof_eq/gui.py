@@ -27,8 +27,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DEFAULT_CREST, DesignResult, FirOptions, clip_summary,  # noqa: E402
-                       design_blobs, export_ucm_tarball, load_measurement,
-                       smoothed_measurement)
+                       auto_bass, design_blobs, export_ucm_tarball,
+                       load_measurement, smoothed_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
 from .plot import (PlotSpec, design_specs, draw_plot, measured_spec,  # noqa: E402
@@ -339,7 +339,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "Fitted IIR biquads", self.nbq_spin)
         self.hp_spin = _spin(20, 1000, 10, d.highpass)
         self.hp_spin.set_tooltip_text("Fixed 2nd order high-pass of the IIR EQ, also the "
-                                      "high-pass of the EQ target.")
+                                      "high-pass of the EQ target. Set to two octaves under "
+                                      "the bass -3 dB point of the smoothed measurement when "
+                                      "the measurements change.")
         r = self._grid_row(grid, r, "High-pass (Hz)", self.hp_spin)
         self.lp_spin = _spin(2000, 20000, 500, d.lowpass)
         self.lp_spin.set_tooltip_text("2nd order low-pass of the EQ target, higher for a flat "
@@ -349,6 +351,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.hp_spin.connect("value-changed", self._on_eq_target_changed)
         self.lp_spin.connect("value-changed", self._on_eq_target_changed)
         self.fmin_spin = _spin(50, 1000, 10, d.fmin)
+        self.fmin_spin.set_tooltip_text("Start of the IIR fit band, set to an octave under the "
+                                        "bass -3 dB point of the smoothed measurement when "
+                                        "the measurements change")
         r = self._grid_row(grid, r, "IIR fit from (Hz)", self.fmin_spin)
         self.fmax_spin = _spin(2000, 20000, 100, d.fmax)
         r = self._grid_row(grid, r, "IIR fit to (Hz)", self.fmax_spin)
@@ -645,7 +650,26 @@ class SofEqWindow(Gtk.ApplicationWindow):
         else:
             self.plots["measurement"].set_spec(None)
         self.plots["measured"].set_spec(self._average_spec())
+        self._auto_bass()
         self._update_buttons()
+
+    def _auto_bass(self) -> None:
+        """Set the IIR fit start and the high-pass for the checked
+        measurements, an octave and two octaves under the bass -3 dB point
+        of their smoothed average."""
+        files = self.checked_measurements()
+        if not files:
+            return
+        try:
+            bass = auto_bass(load_measurement(files, verbose=False))
+        except (OSError, ValueError):
+            return  # _average_spec() logged it
+        if (bass.fit_from, bass.highpass) == (self.fmin_spin.get_value(),
+                                              self.hp_spin.get_value()):
+            return
+        self.fmin_spin.set_value(bass.fit_from)
+        self.hp_spin.set_value(bass.highpass)    # also moves the plotted target
+        self.log(bass.describe())
 
     def _on_eq_target_changed(self, _spin: Gtk.SpinButton) -> None:
         # A design shows its own target until it is designed again

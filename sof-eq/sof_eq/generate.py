@@ -138,6 +138,76 @@ def smoothed_measurement(meas: Measurement, highpass: float = 80.0, lowpass: flo
     return eq.f, eq.m_db, eq.m_db_s, parametric_target_db(eq)
 
 
+# The IIR fit starts an octave and the high-pass is two octaves under the
+# bass -3 dB point of the smoothed measurement, within the limits of the
+# settings
+BASS_CORNER_DB = -3.0
+FIT_FROM_MIN_HZ = 50.0
+FIT_FROM_MAX_HZ = 1000.0
+HIGHPASS_MIN_HZ = 20.0
+HIGHPASS_MAX_HZ = 1000.0
+DEFAULT_HIGHPASS_HZ = 80.0
+
+
+def bass_corner_hz(f, m_db_s, f_lo: float = 0.0, f_ref: float = 1000.0,
+                   down_db: float = BASS_CORNER_DB) -> Optional[float]:
+    """The bass corner of a smoothed response: the lowest frequency from
+    ``f_lo`` up where the response reaches ``down_db`` under its level at
+    ``f_ref``, interpolated on the log frequency scale. A dip between it
+    and ``f_ref`` does not move it. None if the response is already over
+    that level at ``f_lo``."""
+    f = np.asarray(f, dtype=float)
+    m = np.asarray(m_db_s, dtype=float)
+    ok = f > 0
+    f, m = f[ok], m[ok]
+    rel = m - np.interp(np.log(f_ref), np.log(f), m)
+    idx = np.nonzero((f <= f_ref) & (f >= f_lo))[0]
+    if not len(idx) or rel[idx[0]] >= down_db:
+        return None
+    for i in idx[1:]:
+        if rel[i] >= down_db:
+            # Between f[i - 1] under the level and f[i] at or over it
+            t = (down_db - rel[i - 1]) / (rel[i] - rel[i - 1])
+            return float(np.exp(np.log(f[i - 1]) + t * (np.log(f[i]) - np.log(f[i - 1]))))
+    return None
+
+
+@dataclass
+class BassSettings:
+    """Design settings from the bass response of a measurement."""
+
+    fit_from: float                 # IIR fit start, Hz
+    highpass: float                 # fixed IIR and target high-pass, Hz
+    corner: Optional[float]         # bass -3 dB point, Hz, None if not found
+
+    def describe(self) -> str:
+        """How the settings were chosen, for a log line."""
+        if self.corner is None:
+            return (f"IIR fit from {self.fit_from:g} Hz, the lowest measured frequency, and "
+                    f"high-pass {self.highpass:g} Hz, the default: no bass -3 dB point")
+        return (f"IIR fit from {self.fit_from:g} Hz and high-pass {self.highpass:g} Hz, an "
+                f"octave and two octaves under the bass -3 dB point {self.corner:.0f} Hz")
+
+
+def auto_bass(meas: Measurement) -> BassSettings:
+    """The IIR fit start and the high-pass of a measurement from the bass
+    -3 dB point of its smoothed response, see :func:`bass_corner_hz`. The
+    fit starts an octave under it, not under the lowest measured
+    frequency, and the high-pass is two octaves under it, both within the
+    limits of the settings and rounded to 1 Hz. Without the -3 dB point in
+    the measured band, the response is not 3 dB down at its lowest
+    frequency, the fit starts there and the high-pass is the default."""
+    f, _m_db, m_db_s, _t = smoothed_measurement(meas)
+    f_meas = float(np.min(meas.f[meas.f > 0]))
+    corner = bass_corner_hz(f, m_db_s, f_lo=f_meas)
+    if corner is None:
+        fit, hp = f_meas, DEFAULT_HIGHPASS_HZ
+    else:
+        fit, hp = max(corner / 2, f_meas), corner / 4
+    return BassSettings(float(round(min(max(fit, FIT_FROM_MIN_HZ), FIT_FROM_MAX_HZ))),
+                        float(round(min(max(hp, HIGHPASS_MIN_HZ), HIGHPASS_MAX_HZ))), corner)
+
+
 def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
                 highpass: float = 80.0, lowpass: float = 10000.0) -> EqDesign:
     """Equalizer setup of sof_ucm2_eq_generate.m for a measurement. The
