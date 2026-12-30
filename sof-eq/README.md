@@ -47,8 +47,9 @@ same as with the Octave tools.
   FIR, e.g. to check the level setting, is a flat gain above the
   high-pass. The target is band limited with the
   same high-pass and a low-pass at 10 kHz, higher with `--lowpass HZ`
-  (GUI: Target low-pass) for a flat target up to higher frequencies. Boosts are limited to 12 dB
-  over the mid band level and narrow boosts to 3 dB over the 1 octave
+  (GUI: Target low-pass) for a flat target up to higher frequencies. Boosts are limited to 8 dB
+  over the mid band level (`--max-boost DB`, GUI: Max boost; a larger boost
+  costs loudness, the EQ level is lowered for it) and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.
   With `--correct-from HZ` and `--correct-up-to HZ` (GUI: Correct) the EQ
   does not correct below and above those frequencies, the target is held

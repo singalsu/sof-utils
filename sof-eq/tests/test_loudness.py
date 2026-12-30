@@ -44,7 +44,8 @@ class TestLoudness(unittest.TestCase):
         # more of the mid band
         meas = generate.load_measurement(os.path.join(DATA, "mls_synthetic_speaker.txt"),
                                          verbose=False)
-        full = generate.design_blobs(meas, LevySmOptions(), verbose=False, headroom_db=0)
+        full = generate.design_blobs(meas, LevySmOptions(max_boost=12), verbose=False,
+                                     headroom_db=0)
         simple = generate.design_blobs(meas, LevySmOptions(n_bq=1, max_boost=6), verbose=False,
                                        headroom_db=0)
         rms = [r.clip.out_rms_db - r.clip.in_rms_db for r in (full, simple)]

@@ -358,6 +358,9 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.fmax_spin = _spin(2000, 20000, 100, d.fmax)
         r = self._grid_row(grid, r, "IIR fit to (Hz)", self.fmax_spin)
         self.boost_spin = _spin(0, 24, 1, d.max_boost)
+        self.boost_spin.set_tooltip_text("Most EQ boost over the mid band level. A larger "
+                                         "boost lowers the EQ level and the loudness more, "
+                                         "the speaker does not play much of the boosted bass.")
         r = self._grid_row(grid, r, "Max boost (dB)", self.boost_spin)
         self.headroom_spin = _spin(0, 12, 0.5, 0, digits=1)
         self.headroom_spin.set_tooltip_text("EQ output peak of the IEC 60268-1 programme signal "

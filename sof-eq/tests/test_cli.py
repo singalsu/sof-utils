@@ -171,6 +171,21 @@ class TestCli(unittest.TestCase):
                        "--lowpass", "16000", os.path.join(DATA, "mls_synthetic_speaker.txt")])
             self.assertIn(rc, (0, 1))
 
+    def test_max_boost(self):
+        # 8 dB by default, the experts can take a larger loudness loss
+        from sof_eq.cli import build_parser
+        args = build_parser().parse_args(["design", "x.txt"])
+        self.assertEqual(args.max_boost, 8.0)
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                       "--max-boost", "12", os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertIn(rc, (0, 1))
+        with contextlib.redirect_stderr(io.StringIO()) as se:
+            self.assertEqual(main(["design", "--vendor", "A", "--product", "B",
+                                   "--max-boost", "-1",
+                                   os.path.join(DATA, "mls_synthetic_speaker.txt")]), 2)
+        self.assertIn("must not be negative", se.getvalue())
+
     def test_design_highpass_only(self):
         with tempfile.TemporaryDirectory() as d:
             out = io.StringIO()

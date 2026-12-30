@@ -53,6 +53,10 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fit-from", type=float, metavar="HZ",
                    help="start of the IIR fit band (default: an octave under the bass -3 dB "
                         "point of the smoothed measurement)")
+    p.add_argument("--max-boost", type=float, default=LevySmOptions.max_boost, metavar="DB",
+                   help="most EQ boost over the mid band level, a larger boost lowers the "
+                        "EQ level and the loudness more (default: "
+                        f"{LevySmOptions.max_boost:g})")
     p.add_argument("--lowpass", type=float, default=10000.0, metavar="HZ",
                    help="target low-pass frequency, higher for a flat target up to higher "
                         "frequencies (default: 10000)")
@@ -248,8 +252,11 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if not 0 < highpass < 24000:
         print("The high-pass must be between 0 and 24000 Hz", file=sys.stderr)
         return 2
+    if args.max_boost < 0:
+        print("The maximum boost must not be negative", file=sys.stderr)
+        return 2
     opt = LevySmOptions(n_bq=args.n_bq, highpass=highpass, lowpass=args.lowpass,
-                        fmin=fit_from,
+                        fmin=fit_from, max_boost=args.max_boost,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):
         print("The FIR length must be odd and at least 15, or 0 for no FIR", file=sys.stderr)
