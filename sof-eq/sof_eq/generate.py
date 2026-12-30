@@ -52,6 +52,7 @@ class Measurement:
     f: np.ndarray
     m_db: np.ndarray
     traces: int = 1
+    files: Tuple[str, ...] = ()   # file names of the averaged measurements
 
 
 @dataclass
@@ -126,7 +127,8 @@ def load_measurement(files: Union[str, Sequence[str]], verbose: bool = True) -> 
         stack.append(m_k)
     if len(stack) > 1 and verbose:
         print(f"Averaged {len(stack)} measurement files")
-    return Measurement(f_ref, np.mean(stack, axis=0), len(stack))
+    return Measurement(f_ref, np.mean(stack, axis=0), len(stack),
+                       tuple(os.path.basename(fn) for fn in files))
 
 
 def smoothed_measurement(meas: Measurement, highpass: float = 80.0, lowpass: float = 10000.0
@@ -277,6 +279,8 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     eq.norm_program_noise_crest = crest
     eq.peq = opt.fixed_rows()
     eq.iir_extra_zpk = (z, p, k)
+    eq.fit_opt = opt
+    eq.meas_files = list(meas.files)
     eq.err_max_db = info.d_max
     eq.fit_target_db = info.d_s
     if verbose and fir_off:

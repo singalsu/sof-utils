@@ -92,6 +92,10 @@ same as with the Octave tools.
   SoundWire (`PostMixer<Endpoint>Playback...`) endpoints, and PNG plots.
   The EQ of each endpoint has its own section in the product
   configuration, exporting e.g. a speaker EQ keeps a headphone EQ in it.
+  The comments of the section list the design settings, the measurement
+  files, the fitted biquads, the IIR fit band, the max boost, the target,
+  the headroom and the crest factor, with the IIR and FIR parameters, so
+  that an exported design can be repeated.
 
 - **GTK4 user interface** (`sof-eq gui`) in the sof-ucm style: target
   selection (local or SSH), device detection, measurement, the

@@ -151,6 +151,24 @@ class TestGenerate(unittest.TestCase):
     def test_no_clipping(self):
         self.assertGreater(self.res.clip.margin_db, -0.5)
 
+    def test_design_settings_in_product_conf(self):
+        # The settings to repeat the design are in the comments
+        from sof_eq import ucm_conf
+        conf = ucm_conf.product_conf_text("ACME", "LAPTOP-1", "speaker", "spk",
+                                          self.res.eq)
+        for line in ("#         mls_synthetic_speaker.txt",
+                     "#     fitted biquads = 3",
+                     "#     max boost      = 12 dB",
+                     "#     target         = high-pass 80 Hz, low-pass 10000 Hz",
+                     "#     headroom       = 1 dB",
+                     "#     crest factor   = 2"):
+            self.assertIn(line + "\n", conf)
+        self.assertNotIn("#     correction ", conf)
+        eq = self.res.eq.copy()
+        eq.fit_opt = generate.LevySmOptions(f_correct_hi=5000)
+        conf = ucm_conf.product_conf_text("ACME", "LAPTOP-1", "speaker", "spk", eq)
+        self.assertIn("#     correction     = [-, 5000] Hz\n", conf)
+
     def test_blob_root_is_quoted(self):
         from sof_eq import ucm_conf
         conf = ucm_conf.product_conf_text("ACME", "LAPTOP-1", "speaker", "spk",

@@ -10,6 +10,7 @@ from typing import List, Optional
 
 import numpy as np
 
+from . import __version__
 from .parametric import peq_name
 
 UCM_BLOB_ROOT = "/usr/share/alsa/ucm2/blobs/sof"
@@ -65,6 +66,32 @@ def capitalize(s: str) -> str:
     return s[:1].upper() + s[1:].lower()
 
 
+def design_settings_comment(eq) -> List[str]:
+    """Return the comment lines of the design settings that are not seen
+    in the IIR and FIR parameters, so that the design can be repeated:
+    the measurements, the IIR fit options, the headroom and the crest
+    factor. Empty without the fit options."""
+    opt = eq.fit_opt
+    if opt is None:
+        return []
+    out = [f"# Design settings, sof-eq {__version__}:"]
+    if eq.meas_files:
+        out.append("#     measurements   =")
+        out += [f"#         {fn}" for fn in eq.meas_files]
+    out += [f"#     fitted biquads = {opt.n_bq}",
+            f"#     IIR fit band   = [{opt.fmin:g}, {opt.fmax:g}] Hz",
+            f"#     max boost      = {opt.max_boost:g} dB",
+            f"#     target         = high-pass {opt.highpass:g} Hz, low-pass {opt.lowpass:g} Hz"]
+    if opt.f_correct_lo is not None or opt.f_correct_hi is not None:
+        lo = "-" if opt.f_correct_lo is None else f"{opt.f_correct_lo:g}"
+        hi = "-" if opt.f_correct_hi is None else f"{opt.f_correct_hi:g}"
+        out.append(f"#     correction     = [{lo}, {hi}] Hz")
+    out += [f"#     headroom       = {eq.norm_program_noise_margin_db:g} dB",
+            f"#     crest factor   = {eq.norm_program_noise_crest:g}",
+            "#"]
+    return out
+
+
 def product_conf_text(sys_vendor: str, product_name: str, endpoint: str, base: str,
                       eq, generator: str = "sof-eq",
                       blob_root: str = UCM_BLOB_ROOT) -> str:
@@ -87,8 +114,9 @@ def product_conf_text(sys_vendor: str, product_name: str, endpoint: str, base: s
            "# IIR is a high-pass filter and a Levy + Steiglitz-McBride fitted IIR, FIR",
            "# carries the mid-band residual correction, see:",
            "# https://github.com/thesofproject/sof-utils/tree/main/sof-eq",
-           "#",
-           "# IIR parametric stages:",
+           "#"]
+    out += design_settings_comment(eq)
+    out += ["# IIR parametric stages:",
            "#     type    fc [Hz]    gain [dB]      Q"]
     for row in eq.peq:
         out.append(f"#     {peq_name(row[0]):<4s}  {row[1]:8.1f}     {row[2]:+6.2f}     {row[3]:5.2f}")
