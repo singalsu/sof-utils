@@ -52,11 +52,13 @@ class TestGenerate(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        # The crest factor 2 and the 12 dB maximum boost of the SOF Octave
-        # tool, for the comparison with its reference design
+        # The crest factor 2, the 12 dB maximum boost and the FIR Kaiser
+        # window beta 10 of the SOF Octave tool, for the comparison with its
+        # reference design
         cls.res = generate.generate("ACME", "LAPTOP-1", "speaker", MEAS,
                                     out_root=cls.tmp.name, verbose=False, crest=2.0,
-                                    opt=generate.LevySmOptions(max_boost=12.0))
+                                    opt=generate.LevySmOptions(max_boost=12.0),
+                                    fir_opt=generate.FirOptions(beta=10.0))
 
     @classmethod
     def tearDownClass(cls):
