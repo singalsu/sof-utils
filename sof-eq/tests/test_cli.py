@@ -156,6 +156,19 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(main(["design", "--out", out, m4]), 2)
             self.assertIn("use --vendor and --product", se.getvalue())
 
+    def test_design_target_lowpass(self):
+        from sof_eq.generate import base_design, load_measurement
+        from sof_eq.parametric import PEQ_LP2
+        meas = load_measurement([os.path.join(DATA, "mls_synthetic_speaker.txt")],
+                                verbose=False)
+        self.assertEqual(base_design(meas).parametric_target_response[1], [PEQ_LP2, 10000, 0, 0])
+        self.assertEqual(base_design(meas, lowpass=16000).parametric_target_response[1][1],
+                         16000)
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                       "--lowpass", "16000", os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertIn(rc, (0, 1))
+
     def test_design_highpass_only(self):
         with tempfile.TemporaryDirectory() as d:
             out = io.StringIO()

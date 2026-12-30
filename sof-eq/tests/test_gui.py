@@ -84,8 +84,11 @@ class TestGui(unittest.TestCase):
         self.assertAlmostEqual(target_at(2 * hp), -3.0, delta=0.5)
         self.assertLess(target_at(hp), -10.0)
         self.win.hp_spin.set_value(hp)
-        # And the low-pass at 10 kHz
+        # And the low-pass, 10 kHz by default
         self.assertAlmostEqual(target_at(10000.0), -3.0, delta=0.5)
+        self.win.lp_spin.set_value(16000)
+        self.assertAlmostEqual(target_at(16000.0), -3.0, delta=0.5)
+        self.assertGreater(target_at(10000.0), -1.0)
         self.assertTrue(self.win.design_btn.get_sensitive())
         self.assertFalse(self.win.export_btn.get_sensitive())
         self.assertFalse(self.win.measure_btn.get_sensitive())
@@ -144,6 +147,7 @@ class TestGui(unittest.TestCase):
     def test_design_and_export(self):
         import numpy as np
         before = self.win.plots["measured"].spec.curves[1]
+        self.win.lp_spin.set_value(16000)
         self.win.on_design()
         self.assertTrue(self._wait(lambda: not self.win.busy and self.win.design is not None))
         self.assertIsNotNone(self.win.plots["equalized"].spec)
@@ -159,6 +163,7 @@ class TestGui(unittest.TestCase):
         buf = self.win.summary_view.get_buffer()
         text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
         hp = self.win.hp_spin.get_value()
+        self.assertIn(f"Target: HP2 {hp:g} Hz + LP2 16000 Hz", text)
         self.assertIn("Programme noise", text)
         self.assertIn(f"IIR: HP2 {hp:g} Hz + fitted biquads", text)
         self.assertRegex(text, r"Crest factor +3.0\n")

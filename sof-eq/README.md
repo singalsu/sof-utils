@@ -45,7 +45,8 @@ same as with the Octave tools.
   deviates more from the target). The high-pass only design without the
   FIR, e.g. to check the level setting, is a flat gain above the
   high-pass. The target is band limited with the
-  same high-pass and a low-pass at 10 kHz. Boosts are limited to 12 dB
+  same high-pass and a low-pass at 10 kHz, higher with `--lowpass HZ`
+  (GUI: Target low-pass) for a flat target up to higher frequencies. Boosts are limited to 12 dB
   over the mid band level and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.
   With `--correct-from HZ` and `--correct-up-to HZ` (GUI: Correct) the EQ
@@ -90,7 +91,7 @@ same as with the Octave tools.
   playback DRC switched on and off. The Design input tab shows the average of
   the checked measurements, its 1 octave smoothed version and the target
   response as the design uses them, already before the design, and the
-  target follows the High-pass field.
+  target follows the High-pass and Target low-pass fields.
 
 ---
 

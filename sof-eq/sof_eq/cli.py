@@ -48,6 +48,9 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                         "(default: 63)")
     p.add_argument("--highpass", type=float, default=80.0, metavar="HZ",
                    help="fixed IIR high-pass and target high-pass frequency (default: 80)")
+    p.add_argument("--lowpass", type=float, default=10000.0, metavar="HZ",
+                   help="target low-pass frequency, higher for a flat target up to higher "
+                        "frequencies (default: 10000)")
     p.add_argument("--headroom", type=float, default=1.0, metavar="DB",
                    help="EQ output peak of the IEC 60268-1 programme signal under full scale "
                         "(default: 1)")
@@ -216,7 +219,7 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if not args.vendor or not args.product:
         if not _dmi_from_measurements(args, meas):
             return 2
-    opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass,
+    opt = LevySmOptions(n_bq=args.n_bq, highpass=args.highpass, lowpass=args.lowpass,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):
         print("The FIR length must be odd and at least 15, or 0 for no FIR", file=sys.stderr)

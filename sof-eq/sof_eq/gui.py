@@ -341,8 +341,13 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.hp_spin.set_tooltip_text("Fixed 2nd order high-pass of the IIR EQ, also the "
                                       "high-pass of the EQ target.")
         r = self._grid_row(grid, r, "High-pass (Hz)", self.hp_spin)
-        # The target of the design input plot follows the high-pass
+        self.lp_spin = _spin(2000, 20000, 500, d.lowpass)
+        self.lp_spin.set_tooltip_text("2nd order low-pass of the EQ target, higher for a flat "
+                                      "target up to higher frequencies.")
+        r = self._grid_row(grid, r, "Target low-pass (Hz)", self.lp_spin)
+        # The target of the design input plot follows the filters
         self.hp_spin.connect("value-changed", self._on_eq_target_changed)
+        self.lp_spin.connect("value-changed", self._on_eq_target_changed)
         self.fmin_spin = _spin(50, 1000, 10, d.fmin)
         r = self._grid_row(grid, r, "IIR fit from (Hz)", self.fmin_spin)
         self.fmax_spin = _spin(2000, 20000, 100, d.fmax)
@@ -660,7 +665,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
             return None
         n = len(files)
         label = f"Average of {n} measurements" if n > 1 else "Measurement"
-        f, m_db, m_db_s, t_db = smoothed_measurement(meas, self.hp_spin.get_value())
+        f, m_db, m_db_s, t_db = smoothed_measurement(meas, self.hp_spin.get_value(),
+                                                     self.lp_spin.get_value())
         return measured_spec(f, m_db, m_db_s, t_db, label)
 
     def _choose_file(self, setter: Callable[[str], None]) -> None:
@@ -925,6 +931,7 @@ class SofEqWindow(Gtk.ApplicationWindow):
         hi = self.corr_hi_spin.get_value()
         opt = LevySmOptions(n_bq=self.nbq_spin.get_value_as_int(),
                             highpass=self.hp_spin.get_value(),
+                            lowpass=self.lp_spin.get_value(),
                             fmin=self.fmin_spin.get_value(), fmax=self.fmax_spin.get_value(),
                             max_boost=self.boost_spin.get_value(),
                             f_correct_lo=lo if lo > 20 else None,
@@ -979,6 +986,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
         eq = res.eq
         lines = ["Measurements:"] + [f"  {os.path.basename(f)}" for f in files]
         lines.append("")
+        lines.append("Target: " + " + ".join(f"{peq_name(row[0])} {row[1]:g} Hz"
+                                             for row in eq.parametric_target_response))
         fixed = " + ".join(f"{peq_name(row[0])} {row[1]:g} Hz" for row in eq.peq)
         p = eq.iir_extra_zpk[1]
         if not len(p):
