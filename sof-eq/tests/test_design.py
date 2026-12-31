@@ -144,7 +144,7 @@ class TestGenerate(unittest.TestCase):
     def test_files_written(self):
         for fn in self.res.files:
             self.assertTrue(os.path.isfile(fn), fn)
-        with open(self.res.files[-1], encoding="utf-8") as fh:
+        with open(self.res.files[4], encoding="utf-8") as fh:
             conf = fh.read()
         self.assertIn("Define.PostMixerAnalogPlaybackSpeakerIirBlob", conf)
         self.assertIn("Define.PostMixerSpeakerPlaybackFirBlob", conf)
@@ -448,9 +448,51 @@ class TestInstallHint(unittest.TestCase):
         self.assertIn("sudo cp -n 'out/product_configs/Dell Inc./Precision 5490.conf' "
                       "'/ucm/blobs/sof/product_configs/Dell Inc./Precision 5490.conf'", text)
         self.assertNotIn("cp -r out/product_configs", text)
+        self.assertIn("sudo cp 'out/product_configs/Dell Inc./Precision 5490-speaker-eq.txt' "
+                      "'/ucm/blobs/sof/product_configs/Dell Inc./Precision 5490-speaker-eq.txt'",
+                      text)
         self.assertIn("# sof-eq speaker EQ begin", text)
         # The directories first, cp -r into a missing blob root drops ipc4/
         self.assertLess(text.index("sudo mkdir -p"), text.index("sudo cp -r"))
+
+
+class TestDesignData(unittest.TestCase):
+    def test_design_is_reproduced(self):
+        from sof_eq.levy_sm import LevySmOptions
+        opt = LevySmOptions(n_bq=3, highpass=95.0, lowpass=6674.199, max_boost=6.5,
+                            f_correct_hi=2000.0)
+        fir = generate.FirOptions(length=47, beta=5.5)
+        with tempfile.TemporaryDirectory() as d:
+            res = generate.generate("Dell Inc.", "Precision 5490", "speaker", [MEAS, MEAS],
+                                    out_root=d, opt=opt, verbose=False, fir_opt=fir,
+                                    headroom_db=2.0, crest=4.0)
+            fn = os.path.join(d, "product_configs", "Dell Inc.",
+                              "Precision 5490-speaker-eq.txt")
+            self.assertEqual(res.files[5], fn)
+            with open(fn, encoding="utf-8") as fh:
+                text = fh.read()
+            meas = generate.load_measurement(fn, verbose=False)
+            again = generate.design_blobs(meas, opt, fir, verbose=False, headroom_db=2.0,
+                                          crest=4.0)
+        self.assertEqual(again.iir_blob, res.iir_blob)
+        self.assertEqual(again.fir_blob, res.fir_blob)
+        self.assertTrue(text.startswith("# sof-eq speaker EQ design data, sof-eq "))
+        # The DMI names as in the measurement files
+        self.assertIn("\n# sys_vendor: Dell Inc.\n# product_name: Precision 5490\n", text)
+        settings = {}
+        for line in text.splitlines():
+            if line.startswith("# sof-eq ") and ":" in line:
+                name, _, rest = line[len("# sof-eq "):].partition(": ")
+                settings[name] = rest.split()[0]
+        # The settings as given, the fit and FIR band ends before the
+        # correction range limits them
+        self.assertEqual(settings, {
+            "endpoint": "speaker", "fitted_biquads": "3", "highpass_hz": "95",
+            "lowpass_hz": "6674.199", "fit_from_hz": "150", "fit_to_hz": "8000",
+            "max_boost_db": "6.5", "correct_from_hz": "none", "correct_up_to_hz": "2000",
+            "headroom_db": "2", "crest_factor": "4", "fir_length": "47",
+            "fir_from_hz": "400", "fir_to_hz": "12000", "fir_kaiser_beta": "5.5"})
+        self.assertEqual(text.count("#     mls_synthetic_speaker.txt"), 2)
 
 
 class TestNames(unittest.TestCase):

@@ -229,13 +229,16 @@ def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: s
     """
     q = shlex.quote
     conf = os.path.join("product_configs", sys_vendor, f"{product_name}.conf")
+    data = os.path.join("product_configs", sys_vendor, f"{product_name}-{endpoint}-eq.txt")
     begin, end = _section_markers(endpoint)
     return [
-        f"To install, copy the blobs and the product config into {blob_root}/, e.g.",
+        f"To install, copy the blobs, the product config and the EQ design data into "
+        f"{blob_root}/, e.g.",
         # mkdir first: cp -r into a missing blob_root would drop the ipc4/ level
         f"    sudo mkdir -p {q(os.path.dirname(os.path.join(blob_root, conf)))}",
         f"    sudo cp -r {q(os.path.join(out_root, 'ipc4'))} {q(blob_root)}/",
         f"    sudo cp -n {q(os.path.join(out_root, conf))} {q(os.path.join(blob_root, conf))}",
+        f"    sudo cp {q(os.path.join(out_root, data))} {q(os.path.join(blob_root, data))}",
         f"cp -n does not replace an existing {conf}. If it exists, copy the",
         f"lines from '{begin}' to '{end}' into it, or export into {blob_root}/",
         "directly so that the export merges the section into it.",

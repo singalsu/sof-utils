@@ -51,6 +51,9 @@ class EqDesign:
     # LevySmOptions of the IIR fit and the measurement file names
     fit_opt: Optional[Any] = None
     meas_files: List[str] = field(default_factory=list)
+    # The inputs of the design as given, for the design data file: the
+    # averaged Measurement, the LevySmOptions and the FirOptions
+    inputs: Optional[tuple] = None
     err_max_db: Optional[np.ndarray] = None
     # Measurement and target
     raw_f: np.ndarray = field(default_factory=lambda: np.array([10.0, 100e3]))

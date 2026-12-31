@@ -27,6 +27,7 @@ import numpy as np
 from . import blob as eqblob
 from .clip_test import ClipResult, clip_test
 from .design import EqDesign, compute, parametric_target_db, preprocess_responses
+from .design_data import design_data_path, write_design_data
 from .levy_sm import LevySmOptions, adapt_lowpass, levy_sm_fit, smooth_noct
 from .loudness import speaker_loudness_change_db
 from .parametric import PEQ_HP2, PEQ_LP2
@@ -320,6 +321,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
         raise ValueError(f"The programme crest factor must be over 1 and at most 10: {crest:g}")
     if opt is None:
         opt = LevySmOptions()
+    inputs = (meas, dataclasses.replace(opt), dataclasses.replace(fir_opt or FirOptions()))
     # Above the correction range the target is held, the full weight IIR
     # fit band ends there too
     if opt.f_correct_hi is not None and opt.f_correct_hi < opt.fmax:
@@ -352,6 +354,7 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
     eq.iir_extra_zpk = (z, p, k)
     eq.fit_opt = opt
     eq.meas_files = list(meas.files)
+    eq.inputs = inputs
     eq.err_max_db = info.d_max
     eq.fit_target_db = info.d_s
     if verbose and fir_off:
@@ -392,8 +395,8 @@ def design_blobs(meas: Measurement, opt: Optional[LevySmOptions] = None,
 
 def output_files(sys_vendor: str, product_name: str, endpoint: str, out_root: str,
                  ctl_dir: Optional[str] = None) -> List[str]:
-    """Return the IIR and FIR .bin, the IIR and FIR sof-ctl .txt and the
-    product configuration paths."""
+    """Return the IIR and FIR .bin, the IIR and FIR sof-ctl .txt, the
+    product configuration and the design data paths."""
     base = blob_base_name(sys_vendor, product_name, endpoint)
     if ctl_dir is None:
         ctl_dir = os.path.join(out_root, "sof-ctl")
@@ -401,13 +404,15 @@ def output_files(sys_vendor: str, product_name: str, endpoint: str, out_root: st
             os.path.join(out_root, "ipc4", "eq_fir", f"{base}_fir.bin"),
             os.path.join(ctl_dir, "eq_iir", f"{base}_iir.txt"),
             os.path.join(ctl_dir, "eq_fir", f"{base}_fir.txt"),
-            os.path.join(out_root, "product_configs", sys_vendor, f"{product_name}.conf")]
+            os.path.join(out_root, "product_configs", sys_vendor, f"{product_name}.conf"),
+            design_data_path(out_root, sys_vendor, product_name, endpoint)]
 
 
 def write_outputs(res: DesignResult, sys_vendor: str, product_name: str, endpoint: str,
                   out_root: str, ctl_dir: Optional[str] = None,
                   blob_root: str = UCM_BLOB_ROOT) -> List[str]:
-    """Write the blobs and the UCM2 product configuration of a design.
+    """Write the blobs, the UCM2 product configuration and the EQ design
+    data of a design.
     Returns the written paths, see :func:`output_files`."""
     validate_dmi_field("sys_vendor", sys_vendor)
     validate_dmi_field("product_name", product_name)
@@ -422,6 +427,8 @@ def write_outputs(res: DesignResult, sys_vendor: str, product_name: str, endpoin
     write_product_conf(files[4], product_conf_text(sys_vendor, product_name, endpoint, base,
                                                    res.eq, blob_root=blob_root),
                        endpoint=endpoint)
+    # The averaged measurement and the settings, to repeat or change the design
+    write_design_data(files[5], res.eq, sys_vendor, product_name, endpoint)
     return files
 
 
@@ -448,8 +455,9 @@ def write_ucm_tarball(res: DesignResult, sys_vendor: str, product_name: str, end
         sudo tar -xzf <file> -C /usr/share/alsa/ucm2/blobs/sof
 
     The UCM2 tree is created in a temporary directory, the members are
-    relative to the blob root: ``ipc4/eq_iir/``, ``ipc4/eq_fir/`` and
-    ``product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf``. Extracting
+    relative to the blob root: ``ipc4/eq_iir/``, ``ipc4/eq_fir/``,
+    ``product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf`` and the EQ design
+    data ``<PRODUCT_NAME>-<endpoint>-eq.txt`` next to it. Extracting
     replaces an installed product configuration, so ``installed_conf``,
     the installed file read from the target, is merged with the EQ section
     of ``endpoint`` and the EQs of the other endpoints are kept. The
@@ -548,12 +556,13 @@ def generate(sys_vendor: str, product_name: str, endpoint: str,
              crest: float = DEFAULT_CREST) -> GenerateResult:
     """Design the endpoint EQ and write the UCM2 blobs and configuration.
 
-    The binary blobs and the product configuration are written to the
-    UCM2 shaped tree ``out_root``::
+    The binary blobs, the product configuration and the EQ design data
+    are written to the UCM2 shaped tree ``out_root``::
 
         ipc4/eq_iir/<endpoint>_<vendor>_<product>_iir.bin
         ipc4/eq_fir/<endpoint>_<vendor>_<product>_fir.bin
         product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf
+        product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-eq.txt
 
     and the sof-ctl text blobs to ``ctl_dir`` (default ``out_root``/sof-ctl).
     """

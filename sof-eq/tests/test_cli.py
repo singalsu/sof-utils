@@ -125,6 +125,8 @@ class TestCli(unittest.TestCase):
             self.assertIn(rc, (0, 1))
             conf = os.path.join(d, "product_configs", "ACME", "LAPTOP-1.conf")
             self.assertTrue(os.path.isfile(conf))
+            self.assertTrue(os.path.isfile(os.path.join(d, "product_configs", "ACME",
+                                                        "LAPTOP-1-speaker-eq.txt")))
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
 
 
@@ -252,6 +254,7 @@ class TestCli(unittest.TestCase):
             with tarfile.open(os.path.join(d, "speaker_acme_laptop_1_ucm2.tar.gz")) as tar:
                 text = tar.extractfile("product_configs/ACME/LAPTOP-1.conf").read().decode()
                 self.assertIn("ipc4/eq_iir/speaker_acme_laptop_1_iir.bin", tar.getnames())
+                self.assertIn("product_configs/ACME/LAPTOP-1-speaker-eq.txt", tar.getnames())
         self.assertIn("HeadphoneIirBlob", text)
         self.assertIn("SpeakerIirBlob", text)
         # A bad vendor stops before the design and writes nothing
