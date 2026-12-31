@@ -67,7 +67,9 @@ same as with the Octave tools.
   at its level there, e.g. to leave the bass alone or when the microphone
   response is not reliable at high frequencies. The FIR band is limited to
   the same range. The IIR fit band alone does not do that, the fit follows
-  the target with a lower weight from 100 Hz up to 12 kHz. The IIR fit band
+  the target with a lower weight from 100 Hz up to 12 kHz, and holds the
+  EQ gain at 12 kHz up to 24 kHz, without a treble shelf or a low-pass
+  that the uncertain measurement there would suggest. The IIR fit band
   starts an octave under the bass -3 dB point of the smoothed measurement,
   the lowest frequency where it reaches 3 dB under its level at 1 kHz, but
   not under the lowest measured frequency (`--fit-from HZ` to set it; GUI:
