@@ -51,6 +51,14 @@ same as with the Octave tools.
   over the mid band level (`--max-boost DB`, GUI: Max boost; a larger boost
   costs loudness, the EQ level is lowered for it) and narrow boosts to 3 dB over the 1 octave
   smoothed response, so that position dependent notches are not filled.
+  Without `--lowpass`, the target low-pass is set from the measurement:
+  for a speaker that falls in the treble faster than the 10 kHz low-pass,
+  it is lowered in 1/12 octave steps, not under 3 kHz, until the target
+  asks for at most the max boost from 5 kHz to 12 kHz, the same limit as
+  for the bass. The user interface sets the Target low-pass field so when
+  the measurements are loaded, measured or checked, with the high-pass
+  and the IIR fit start below, and the field can be changed before the
+  design.
   The IIR is fitted to the 1/2 octave smoothed correction, so that it
   does not spend its biquads on narrow, high Q details of the response
   that change with the microphone position.

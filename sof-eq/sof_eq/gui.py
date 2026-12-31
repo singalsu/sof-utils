@@ -27,8 +27,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DEFAULT_CREST, DesignResult, FirOptions, clip_summary,  # noqa: E402
-                       auto_bass, design_blobs, export_ucm_tarball,
-                       load_measurement, smoothed_measurement)
+                       auto_bass, auto_lowpass, describe_lowpass, design_blobs,
+                       export_ucm_tarball, load_measurement, smoothed_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
 from .plot import (PlotSpec, design_specs, draw_plot, measured_spec,  # noqa: E402
@@ -345,7 +345,10 @@ class SofEqWindow(Gtk.ApplicationWindow):
         r = self._grid_row(grid, r, "High-pass (Hz)", self.hp_spin)
         self.lp_spin = _spin(2000, 20000, 500, d.lowpass)
         self.lp_spin.set_tooltip_text("2nd order low-pass of the EQ target, higher for a flat "
-                                      "target up to higher frequencies.")
+                                      "target up to higher frequencies. Set when the "
+                                      "measurements change to 10 kHz, lowered for a speaker "
+                                      "that falls fast in the treble so that the target asks "
+                                      "for at most the max boost there.")
         r = self._grid_row(grid, r, "Target low-pass (Hz)", self.lp_spin)
         # The target of the design input plot follows the filters
         self.hp_spin.connect("value-changed", self._on_eq_target_changed)
@@ -659,20 +662,26 @@ class SofEqWindow(Gtk.ApplicationWindow):
     def _auto_bass(self) -> None:
         """Set the IIR fit start and the high-pass for the checked
         measurements, an octave and two octaves under the bass -3 dB point
-        of their smoothed average."""
+        of their smoothed average, and the target low-pass, lowered for a
+        fast treble roll-off of the average."""
         files = self.checked_measurements()
         if not files:
             return
         try:
-            bass = auto_bass(load_measurement(files, verbose=False))
+            meas = load_measurement(files, verbose=False)
+            bass = auto_bass(meas)
+            lowpass = auto_lowpass(meas, bass.highpass, self.boost_spin.get_value())
         except (OSError, ValueError):
             return  # _average_spec() logged it
-        if (bass.fit_from, bass.highpass) == (self.fmin_spin.get_value(),
-                                              self.hp_spin.get_value()):
+        if (bass.fit_from, bass.highpass, lowpass) == (self.fmin_spin.get_value(),
+                                                       self.hp_spin.get_value(),
+                                                       self.lp_spin.get_value()):
             return
         self.fmin_spin.set_value(bass.fit_from)
         self.hp_spin.set_value(bass.highpass)    # also moves the plotted target
+        self.lp_spin.set_value(lowpass)
         self.log(bass.describe())
+        self.log(describe_lowpass(lowpass, self.boost_spin.get_value()))
 
     def _on_eq_target_changed(self, _spin: Gtk.SpinButton) -> None:
         # A design shows its own target until it is designed again

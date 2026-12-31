@@ -213,6 +213,47 @@ class TestLevySm(unittest.TestCase):
             s = np.log(r[r.imag > 0]) * 48000
             self.assertLess(np.max(np.abs(s) / (-2 * s.real)), 4.5)
 
+    def test_target_lowpass_adapts_to_the_treble(self):
+        # The target low-pass is kept for a speaker that follows it and
+        # lowered for one that falls fast, so the correction from 5 kHz to
+        # 12 kHz asks for at most the max boost, not under 3 kHz
+        from sof_eq.levy_sm import LevySmOptions, adapt_lowpass, smooth_noct
+        from sof_eq.parametric import PEQ_LP2
+
+        def lp_db(fc):
+            z, p, k = parametric.define_parametric_eq([[PEQ_LP2, fc, 0, 0]], 48000)
+            return parametric.db(parametric.zpk_response(z, p, k, f, 48000))
+
+        f = np.logspace(np.log10(20), np.log10(24000), 2000)
+        opt = LevySmOptions(highpass=100)
+        lowpass = {}
+        for fall in (4.0, 30.0, 80.0):
+            meas = -np.interp(np.log(f), np.log([20, 4000, 12000, 24000]),
+                              [0, 0, fall, fall + 6])
+            lowpass[fall] = adapt_lowpass(f, lp_db(opt.lowpass) - meas, 48000, opt)
+            if fall == 30.0:
+                d = lp_db(lowpass[fall]) - meas
+                valid = np.isfinite(d) & (f < 24000)
+                d_s = smooth_noct(f, d, opt.noct, valid)
+                ref = np.median(d_s[(f >= 500) & (f <= 5000)])
+                self.assertLessEqual(np.max(d_s[(f >= 5000) & (f <= 12000)]) - ref,
+                                     opt.max_boost)
+        self.assertEqual(lowpass[4.0], opt.lowpass)
+        self.assertTrue(3000 < lowpass[30.0] < 6000)
+        self.assertEqual(lowpass[80.0], 3000)
+
+    def test_auto_lowpass_of_a_measurement(self):
+        # The default low-pass for the synthetic speaker, a lower one when its
+        # treble falls 24 dB more from 5 kHz to 12 kHz
+        meas = generate.load_measurement(MEAS, verbose=False)
+        self.assertEqual(generate.auto_lowpass(meas), generate.DEFAULT_LOWPASS_HZ)
+        fall = np.interp(np.log(meas.f), np.log([1, 5000, 12000, 1e5]), [0, 0, -24, -24])
+        dull = generate.Measurement(meas.f, meas.m_db + fall)
+        lowpass = generate.auto_lowpass(dull)
+        self.assertLess(lowpass, 8000)
+        self.assertGreater(generate.auto_lowpass(dull, max_boost=12), lowpass)
+        self.assertIn("lowered from 10000 Hz", generate.describe_lowpass(lowpass, 8))
+
 
 class TestMeasurementFile(unittest.TestCase):
     def test_bad_frequency_grid_is_rejected(self):
