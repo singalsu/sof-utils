@@ -53,11 +53,13 @@ class TestGenerate(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         # The crest factor 2, the 12 dB maximum boost, the 1/3 octave fit
-        # target smoothing and the FIR Kaiser window beta 10 of the SOF
-        # Octave tool, for the comparison with its reference design
+        # target smoothing, no fit weight above 12 kHz and the FIR Kaiser
+        # window beta 10 of the SOF Octave tool, for the comparison with its
+        # reference design
         cls.res = generate.generate("ACME", "LAPTOP-1", "speaker", MEAS,
                                     out_root=cls.tmp.name, verbose=False, crest=2.0,
-                                    opt=generate.LevySmOptions(max_boost=12.0, noct=1 / 3),
+                                    opt=generate.LevySmOptions(max_boost=12.0, noct=1 / 3,
+                                                               hold_hi=False),
                                     fir_opt=generate.FirOptions(beta=10.0))
 
     @classmethod
@@ -253,6 +255,19 @@ class TestLevySm(unittest.TestCase):
         self.assertLess(lowpass, 8000)
         self.assertGreater(generate.auto_lowpass(dull, max_boost=12), lowpass)
         self.assertIn("lowered from 10000 Hz", generate.describe_lowpass(lowpass, 8))
+
+    def test_gain_is_held_above_the_fit_band(self):
+        # The IIR keeps about its 12 kHz gain up to fs / 2, without the
+        # weight above 12 kHz it boosts a treble shelf
+        from sof_eq.levy_sm import LevySmOptions
+        meas = generate.load_measurement(MEAS, verbose=False)
+        rise = {}
+        for hold in (True, False):
+            eq = generate.design_eq(meas, LevySmOptions(lowpass=4000, hold_hi=hold), False)
+            g = np.interp([12000, 16000, 20000, 23500], eq.f, eq.iir_eq_db)
+            rise[hold] = np.max(np.abs(g[1:] - g[0]))
+        self.assertLess(rise[True], 3)
+        self.assertGreater(rise[False], 4)
 
 
 class TestMeasurementFile(unittest.TestCase):

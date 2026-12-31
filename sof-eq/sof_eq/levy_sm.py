@@ -34,6 +34,9 @@ class LevySmOptions:
     fmax: float = 8000.0
     f_lo: float = 100.0           # soft band edges, weight w_edge, 0 beyond
     f_hi: float = 12000.0
+    hold_hi: bool = True          # the target is held from f_hi up to fs / 2 with the
+                                  # weight 1, the EQ keeps its gain without a shelf or a
+                                  # low-pass, weight 0 in the SOF Octave tool
     w_edge: float = 0.3
     noct: float = 1 / 2           # fractional octave smoothing of the target, 1/3
                                   # in the SOF Octave tool fits narrow high Q details
@@ -251,6 +254,8 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
     wt = np.zeros(n)
     wt[(fw >= opt.f_lo) & (fw <= opt.f_hi)] = opt.w_edge
     wt[(fw >= opt.fmin) & (fw <= opt.fmax)] = 1
+    if opt.hold_hi:
+        wt[fw > max(opt.f_hi, opt.fmax)] = 1
     if lam == 0:
         wt = wt / np.maximum(fw, opt.f_lo)
         wt = wt / np.max(wt)
