@@ -115,7 +115,9 @@ same as with the Octave tools.
   The comments of the section list the design settings, the measurement
   files, the fitted biquads, the IIR fit band, the max boost, the target,
   the headroom and the crest factor, with the IIR and FIR parameters, so
-  that an exported design can be repeated.
+  that an exported design can be repeated. The EQ design data file next
+  to it has the averaged measurement and the design settings as text, to
+  repeat or change the design later.
 
 - **GTK4 user interface** (`sof-eq gui`) in the sof-ucm style: target
   selection (local or SSH), device detection, measurement, the
@@ -187,12 +189,23 @@ The design writes:
 ucm2_blobs_sof/ipc4/eq_iir/<endpoint>_<vendor>_<product>_iir.bin
 ucm2_blobs_sof/ipc4/eq_fir/<endpoint>_<vendor>_<product>_fir.bin
 ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf
+ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-eq.txt
 ucm2_blobs_sof/sof-ctl/eq_{iir,fir}/<endpoint>_<vendor>_<product>_{iir,fir}.txt
 ```
 
-Install by copying `ipc4/` and the product config into the UCM2
-`blobs/sof/` directory, usually `/usr/share/alsa/ucm2/blobs/sof/`, and
-restart the audio server, e.g. `systemctl --user restart wireplumber
+The EQ design data `<PRODUCT_NAME>-<endpoint>-eq.txt` is the averaged
+measurement that the EQ was designed from, as a measurement file of
+[frequency in Hz, dB] rows, with the DMI names and the design settings in
+its `#` comment lines, e.g. `# sof-eq lowpass_hz: 6675`, and the averaged
+measurement files listed. The settings are the ones given to the design,
+`none` for no correction range limit. Load the file as a measurement and
+give the settings to repeat the design later, or change some of them. It
+is installed next to the product config, so the design of an installed EQ
+stays with it.
+
+Install by copying `ipc4/`, the product config and the EQ design data
+into the UCM2 `blobs/sof/` directory, usually
+`/usr/share/alsa/ucm2/blobs/sof/`, and restart the audio server, e.g. `systemctl --user restart wireplumber
 pipewire`. A self-built alsa-lib may use `/usr/local/share/alsa/ucm2/`.
 Do not overwrite an installed product config, it may have the EQ of
 another endpoint or other settings. Each endpoint EQ is written between
@@ -206,13 +219,15 @@ sudo mkdir -p '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>'
 sudo cp -r ucm2_blobs_sof/ipc4 /usr/share/alsa/ucm2/blobs/sof/
 sudo cp -n 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf' \
     '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf'
+sudo cp 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-eq.txt' \
+    '/usr/share/alsa/ucm2/blobs/sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-eq.txt'
 ```
 
 **Export UCM** in the user interface, and `--tarball` of `design` and
 `run` into the `--out` folder, writes a tarball
-`<endpoint>_<vendor>_<product>_ucm2.tar.gz` with the blobs and the
-product config relative to the `blobs/sof/` directory, and the sof-ctl
-text blobs. The user interface adds the plots into the folder, the
+`<endpoint>_<vendor>_<product>_ucm2.tar.gz` with the blobs, the
+product config and the EQ design data relative to the `blobs/sof/`
+directory, and the sof-ctl text blobs. The user interface adds the plots into the folder, the
 commands write them as without `--tarball`. The UCM2 tree is built in a
 temporary directory, and the product config installed on the target, if
 any, is merged into it, so extracting the tarball on that target keeps
