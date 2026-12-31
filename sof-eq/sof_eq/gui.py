@@ -27,7 +27,8 @@ from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
 from .generate import (DEFAULT_CREST, DesignResult, FirOptions, clip_summary,  # noqa: E402
-                       auto_bass, auto_lowpass, describe_lowpass, design_blobs,
+                       auto_bass, auto_correct_up_to, auto_lowpass, describe_built_in_mic,
+                       describe_lowpass, design_blobs,
                        export_ucm_tarball, load_measurement, smoothed_measurement)
 from .levy_sm import LevySmOptions  # noqa: E402
 from .parametric import peq_name  # noqa: E402
@@ -395,7 +396,11 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.corr_hi_spin.set_tooltip_text("No correction above this frequency, the EQ target "
                                            "is held at its level here. 20000 for no limit. Use "
                                            "e.g. when the microphone response is not reliable "
-                                           "at high frequencies.")
+                                           "at high frequencies. Set to 2000 when the "
+                                           "measurements rise in the treble as with a "
+                                           "microphone in the laptop lid.")
+        self._corr_hi_auto = False       # the limit was set for a built-in microphone
+        self.corr_hi_spin.connect("value-changed", self._on_correct_hi_changed)
         corr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         for w in (self.corr_lo_spin, self.corr_hi_spin):
             w.set_hexpand(True)
@@ -673,6 +678,18 @@ class SofEqWindow(Gtk.ApplicationWindow):
             lowpass = auto_lowpass(meas, bass.highpass, self.boost_spin.get_value())
         except (OSError, ValueError):
             return  # _average_spec() logged it
+        # A built-in microphone is reliable only in the low and mid band
+        corr_hi = auto_correct_up_to(meas)
+        if corr_hi is not None:
+            if self.corr_hi_spin.get_value() != corr_hi:
+                self.corr_hi_spin.set_value(corr_hi)
+                self.log(describe_built_in_mic(meas))
+            self._corr_hi_auto = True
+        elif self._corr_hi_auto:
+            self.corr_hi_spin.set_value(self.corr_hi_spin.get_adjustment().get_upper())
+            self._corr_hi_auto = False
+            self.log("The measurements no longer rise in the treble as with a built-in "
+                     "microphone, the correction is not limited at 2 kHz")
         if (bass.fit_from, bass.highpass, lowpass) == (self.fmin_spin.get_value(),
                                                        self.hp_spin.get_value(),
                                                        self.lp_spin.get_value()):
@@ -682,6 +699,16 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.lp_spin.set_value(lowpass)
         self.log(bass.describe())
         self.log(describe_lowpass(lowpass, self.boost_spin.get_value()))
+
+    def _on_correct_hi_changed(self, spin: Gtk.SpinButton) -> None:
+        """The IIR fit band and the FIR band end at the upper end of the
+        correction range, as the design limits them, and return to their
+        defaults without the limit."""
+        hi = spin.get_value()
+        if hi >= spin.get_adjustment().get_upper():
+            hi = float("inf")
+        self.fmax_spin.set_value(min(LevySmOptions().fmax, hi))
+        self.firmax_spin.set_value(min(FirOptions().fmax, hi))
 
     def _on_eq_target_changed(self, _spin: Gtk.SpinButton) -> None:
         # A design shows its own target until it is designed again

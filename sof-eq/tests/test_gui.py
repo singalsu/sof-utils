@@ -441,6 +441,31 @@ class TestGui(unittest.TestCase):
             self.assertEqual(w.vendor_entry.get_placeholder_text(), "DMI sys_vendor")
             self.assertEqual(w.product_entry.get_placeholder_text(), "DMI product_name")
 
+    def test_built_in_mic_limits_the_correction(self):
+        # The correction ends at 2 kHz for a measurement that rises in the
+        # treble as with a microphone in the laptop lid, not for others
+        import numpy as np
+        x = np.loadtxt(MEAS, delimiter=",", comments="#")
+        x[:, 1:] += np.interp(np.log(x[:, :1]), np.log([1, 2000, 10000, 1e5]), [0, 0, 20, 20])
+        with tempfile.TemporaryDirectory() as d:
+            lid = os.path.join(d, "mls-acme_laptop_1_dmic.txt")
+            np.savetxt(lid, x, delimiter=", ", fmt="%.3f")
+            self.assertEqual(self.win.corr_hi_spin.get_value(), 20000)
+            self.win.add_measurement(lid, checked=True)
+            self.win.meas_rows[0][0].set_active(False)          # the synthetic speaker
+            self.assertEqual(self.win.checked_measurements(), [lid])
+            self.assertEqual(self.win.corr_hi_spin.get_value(), 2000)
+            opt, fir, _h, _c = self.win._design_options()
+            self.assertEqual(opt.f_correct_hi, 2000)
+            # The IIR fit and FIR bands show the limit the design uses
+            self.assertEqual((opt.fmax, fir.fmax), (2000, 2000))
+            self.win.meas_rows[0][0].set_active(True)
+            self.win.meas_rows[1][0].set_active(False)
+            self.assertEqual(self.win.corr_hi_spin.get_value(), 20000)
+            opt, fir, _h, _c = self.win._design_options()
+            self.assertIsNone(opt.f_correct_hi)
+            self.assertEqual((opt.fmax, fir.fmax), (8000, 12000))
+
     def test_bad_measurement_file_is_skipped(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
             fh.write("2000, 1.0\n4000, 2.0\n")    # no bin at or below 1 kHz

@@ -251,6 +251,32 @@ class TestLevySm(unittest.TestCase):
         eq = generate.design_eq(generate.load_measurement(MEAS, verbose=False), verbose=False)
         self.assertEqual(eq.fmax_fir, 12000)
 
+    def test_built_in_microphone_is_detected(self):
+        # A treble rise as with a microphone in the laptop lid limits the
+        # correction to 2 kHz, the synthetic speaker is not limited
+        meas = generate.load_measurement(MEAS, verbose=False)
+        self.assertLess(generate.treble_over_1k_db(meas), generate.BUILT_IN_MIC_TREBLE_DB)
+        self.assertIsNone(generate.auto_correct_up_to(meas))
+        self.assertEqual(generate.describe_built_in_mic(meas), "")
+        rise = np.interp(np.log(meas.f), np.log([1, 2000, 10000, 1e5]), [0, 0, 20, 20])
+        lid = generate.Measurement(meas.f, meas.m_db + rise)
+        self.assertGreater(generate.treble_over_1k_db(lid), generate.BUILT_IN_MIC_TREBLE_DB)
+        self.assertEqual(generate.auto_correct_up_to(lid), 2000)
+        self.assertIn("laptop lid", generate.describe_built_in_mic(lid))
+        # Not decided without the treble band
+        low = generate.Measurement(meas.f[meas.f < 8000], meas.m_db[meas.f < 8000])
+        self.assertIsNone(generate.treble_over_1k_db(low))
+        self.assertIsNone(generate.auto_correct_up_to(low))
+
+    def test_fit_bands_end_at_the_correction_limit(self):
+        # Above the correction range the target is held, the full weight IIR
+        # fit band and the FIR band end there
+        meas = generate.load_measurement(MEAS, verbose=False)
+        eq = generate.design_eq(meas, generate.LevySmOptions(f_correct_hi=3000), False)
+        self.assertEqual((eq.fit_opt.fmax, eq.fmax_fir), (3000, 3000))
+        eq = generate.design_eq(meas, generate.LevySmOptions(f_correct_hi=10000), False)
+        self.assertEqual((eq.fit_opt.fmax, eq.fmax_fir), (8000, 10000))
+
     def test_auto_lowpass_of_a_measurement(self):
         # The default low-pass for the synthetic speaker, a lower one when its
         # treble falls 24 dB more from 5 kHz to 12 kHz
