@@ -287,8 +287,10 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
 ./sof-eq drc sof_eq_data/thd-<id>.csv --plots sof_eq_data
 ./sof-eq drc sof_eq_data/thd-<id>.csv --bands 3 --boost 6
 
-# Listen to the proposal on the device, then install the blobs:
+# Listen to the proposal on the device, then export the blobs as a
+# tarball next to the EQ tarball of the same --out folder:
 ./sof-eq drc sof_eq_data/thd-<id>.csv --apply --ssh root@dut
+./sof-eq drc sof_eq_data/thd-<id>.csv --ssh root@dut --tarball --out export
 ```
 
 The `drc` command writes:
@@ -371,17 +373,27 @@ sudo cp 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-e
 `run` into the `--out` folder, writes a tarball
 `<endpoint>_<vendor>_<product>_ucm2.tar.gz` with the blobs, the
 product config and the EQ design data relative to the `blobs/sof/`
-directory, and the sof-ctl text blobs. The user interface adds the plots into the folder, the
-commands write them as without `--tarball`. The UCM2 tree is built in a
-temporary directory, and the product config installed on the target, if
-any, is merged into it, so extracting the tarball on that target keeps
-the EQs of the other endpoints. The target of `design --tarball` is this
-machine unless `--ssh` is given:
+directory, and the sof-ctl text blobs. The user interface adds the plots
+into the folder, the commands write them as without `--tarball`.
+`drc --tarball` writes the DRC and multiband DRC blobs as
+`<endpoint>_<vendor>_<product>_drc_ucm2.tar.gz`. The UCM2 tree is built
+in a temporary directory, and the product config installed on the
+target, if any, is merged into it, so extracting the tarball on that
+target keeps the EQs of the other endpoints. The target of
+`design --tarball` and `drc --tarball` is this machine unless `--ssh` is
+given:
 
 ```
 sudo mkdir -p /usr/share/alsa/ucm2/blobs/sof
 sudo tar -xzf speaker_<vendor>_<product>_ucm2.tar.gz -C /usr/share/alsa/ucm2/blobs/sof
 ```
+
+The other tarballs of the same product in the `--out` folder are merged
+too: the product config sections and the blobs of e.g. the EQ tarball
+are added to the DRC tarball exported after it, and the other way round.
+The newest tarball has them all, extract only it, or the tarballs in the
+order they were exported. The `drc` command finds the EQ of such an
+export from the sof-ctl blobs in `--out`.
 
 Notes for the measurement:
 

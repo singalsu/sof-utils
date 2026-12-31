@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: BSD-3-Clause
-"""Names, paths and the ALSA UCM2 product configuration of an EQ design."""
+"""Names, paths, the ALSA UCM2 product configuration of an EQ or DRC
+design and its export as a tarball."""
 
 from __future__ import annotations
 
 import os
 import re
 import shlex
-from typing import List, Optional
+import tarfile
+import tempfile
+from typing import Callable, List, Optional, Tuple
 
 import numpy as np
 
@@ -210,6 +213,135 @@ def write_product_conf(path: str, text: str, endpoint: Optional[str] = None,
         fh.write(text)
 
 
+def conf_sections(text: str) -> List[Tuple[str, str, str]]:
+    """The sof-eq sections of a product configuration: (endpoint, EQ or
+    DRC, the lines between the begin and end markers)."""
+    out = []
+    cur = None
+    body: List[str] = []
+    for ln in text.splitlines():
+        m = re.match(r"^# sof-eq (\S+) (EQ|DRC) (begin|end)$", ln)
+        if m and m.group(3) == "begin":
+            cur, body = (m.group(1), m.group(2)), []
+        elif m and cur == (m.group(1), m.group(2)):
+            out.append((cur[0], cur[1], "\n".join(body) + "\n"))
+            cur = None
+        elif cur is not None:
+            body.append(ln)
+    return out
+
+
+TARBALL_SUFFIX = "_ucm2.tar.gz"
+_TAR_TOPS = ("ipc4", "product_configs")
+
+
+def tarball_name(sys_vendor: str, product_name: str, endpoint: str, kind: str = "") -> str:
+    """File name of the UCM2 tarball of an endpoint, ``kind`` e.g. "drc"
+    for other than the EQ."""
+    base = blob_base_name(sys_vendor, product_name, endpoint)
+    return f"{base}_{kind}{TARBALL_SUFFIX}" if kind else f"{base}{TARBALL_SUFFIX}"
+
+
+def _root_owned(info: tarfile.TarInfo) -> tarfile.TarInfo:
+    """Tar member owned by root, 644 files and 755 directories, so that the
+    files extracted with sudo into the UCM2 tree get the usual ownership."""
+    info.uid = info.gid = 0
+    info.uname = info.gname = "root"
+    info.mode = 0o755 if info.isdir() else 0o644
+    return info
+
+
+def _other_tarballs(out_dir: str, tar_name: str) -> List[str]:
+    if not os.path.isdir(out_dir):
+        return []
+    return [os.path.join(out_dir, n) for n in sorted(os.listdir(out_dir))
+            if n.endswith(TARBALL_SUFFIX) and n != tar_name
+            and os.path.isfile(os.path.join(out_dir, n))]
+
+
+def write_tarball(out_dir: str, tar_name: str, sys_vendor: str, product_name: str,
+                  installed_conf: str, write_tree: Callable[[str, str], List[str]],
+                  log: Callable[[str], None] = print) -> Tuple[str, List[str]]:
+    """Write a tarball to extract into the UCM2 blob root.
+
+    The UCM2 tree is built in a temporary directory with
+    ``write_tree(tree, ctl_dir)``, which writes the blobs and merges its
+    section into ``product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf`` of
+    the tree, seeded with ``installed_conf``. Extracting replaces an
+    installed product configuration, so the sections of the other sof-eq
+    tarballs of the same product in ``out_dir``, e.g. the EQ when the DRC
+    is exported, are merged into it too, and their blobs and EQ design
+    data are added, so that the newest tarball has all of them. The sof-ctl text blobs are
+    written into ``out_dir``/sof-ctl.
+
+    Returns the tarball path and the other written paths.
+    """
+    validate_dmi_field("sys_vendor", sys_vendor)
+    validate_dmi_field("product_name", product_name)
+    conf_rel = f"product_configs/{sys_vendor}/{product_name}.conf"
+    data_prefix = f"product_configs/{sys_vendor}/{product_name}-"
+    with tempfile.TemporaryDirectory(prefix="sof-eq-ucm2-") as tree:
+        text = installed_conf
+        blobs = {}
+        for path in _other_tarballs(out_dir, tar_name):
+            with tarfile.open(path) as tar:
+                names = tar.getnames()
+                if conf_rel not in names:
+                    continue
+                conf = tar.extractfile(conf_rel)
+                other = conf.read().decode("utf-8", errors="replace") if conf else ""
+                for m in tar.getmembers():
+                    # Only plain blob files below ipc4/ and the EQ design
+                    # data of the product, never out of the tree
+                    parts = m.name.split("/")
+                    data = (m.name.startswith(data_prefix) and m.name.endswith("-eq.txt")
+                            and "/" not in m.name[len(data_prefix):])
+                    if m.isfile() and (parts[0] == "ipc4" or data) and ".." not in parts \
+                            and not m.name.startswith("/"):
+                        f = tar.extractfile(m)
+                        if f is not None:
+                            blobs[m.name] = f.read()
+            for ep, sec, body in conf_sections(other):
+                text = merge_product_conf(text, ep, body, sec)
+            log(f"Merging with {path}")
+        conf = os.path.join(tree, conf_rel)
+        if text.strip():
+            os.makedirs(os.path.dirname(conf), exist_ok=True)
+            with open(conf, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        for name, data in blobs.items():
+            dst = os.path.join(tree, name)
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            with open(dst, "wb") as fh:
+                fh.write(data)
+        files = write_tree(tree, os.path.join(out_dir, "sof-ctl"))
+        os.makedirs(out_dir, exist_ok=True)
+        tar_path = os.path.join(out_dir, tar_name)
+        with tarfile.open(tar_path, "w:gz") as tar:
+            for top in _TAR_TOPS:
+                if os.path.isdir(os.path.join(tree, top)):
+                    tar.add(os.path.join(tree, top), arcname=top, filter=_root_owned)
+        return tar_path, [f for f in files if not f.startswith(tree)]
+
+
+def read_installed_conf(target, blob_root: str, sys_vendor: str, product_name: str,
+                        log: Callable[[str], None] = print) -> str:
+    """The product configuration installed on ``target`` (a
+    :class:`sof_eq.target.Target`), empty if there is none. A failed read
+    raises TargetError, so that an export does not drop the sections of the
+    other endpoints."""
+    from .target import TargetError
+
+    conf = os.path.join(blob_root, "product_configs", sys_vendor, f"{product_name}.conf")
+    try:
+        text = target.read_file_if_exists(conf)
+    except TargetError as e:
+        raise TargetError(f"Cannot read {conf} of {target.name}, not exported: {e}") from e
+    if text.strip():
+        log(f"Merging with {conf} of {target.name}")
+    return text
+
+
 def tarball_install_hint(tar_path: str, blob_root: str) -> List[str]:
     """Return the lines that tell how to install a tarball of
     :func:`sof_eq.generate.write_ucm_tarball` into the UCM2 ``blob_root``."""
@@ -219,7 +351,8 @@ def tarball_install_hint(tar_path: str, blob_root: str) -> List[str]:
         f"    sudo mkdir -p {q(blob_root)}",
         f"    sudo tar -xzf {q(tar_path)} -C {q(blob_root)}",
         "The product config in it is merged with the one installed on the target",
-        "at the export, extract it on that target.",
+        "at the export and with the other tarballs of the folder, extract it on",
+        "that target, after the older tarballs if those are extracted too.",
     ]
 
 

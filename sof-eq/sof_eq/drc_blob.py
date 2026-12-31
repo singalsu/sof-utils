@@ -13,7 +13,7 @@ from __future__ import annotations
 import math
 import os
 import struct
-from typing import List, Optional, Sequence, Tuple
+from typing import Callable, List, Optional, Sequence, Tuple
 
 from .blob import abi_header
 from .drc_design import Band, Design, DrcCoefs, _biquad_2nd
@@ -228,10 +228,12 @@ def output_designs(prop) -> Tuple[Design, Optional[Design]]:
 
 
 def write_outputs(prop, vendor: str, product: str, endpoint: str, out_root: str,
-                  blob_root: str, generator: str = "sof-eq") -> List[str]:
-    """Write the DRC and multiband DRC blobs, the sof-ctl text blobs and the
-    DRC section of the UCM2 product configuration into ``out_root``.
-    Returns the written paths."""
+                  blob_root: str, generator: str = "sof-eq",
+                  ctl_dir: Optional[str] = None) -> List[str]:
+    """Write the DRC and multiband DRC blobs, the sof-ctl text blobs (into
+    ``ctl_dir``, default ``out_root``/sof-ctl) and the DRC section of the
+    UCM2 product configuration into ``out_root``. Returns the written
+    paths."""
     from . import blob as eqblob
     from . import ucm_conf
     from .drc_design import describe
@@ -248,7 +250,8 @@ def write_outputs(prop, vendor: str, product: str, endpoint: str, out_root: str,
             continue
         data = design_blob(design)
         bin_path = os.path.join(out_root, "ipc4", sub, f"{base}_{kind}.bin")
-        txt_path = os.path.join(out_root, "sof-ctl", sub, f"{base}_{kind}.txt")
+        txt_path = os.path.join(ctl_dir or os.path.join(out_root, "sof-ctl"), sub,
+                                f"{base}_{kind}.txt")
         eqblob.write_bin(bin_path, data)
         eqblob.write_sofctl_txt(txt_path, data)
         written += [bin_path, txt_path]
@@ -260,6 +263,45 @@ def write_outputs(prop, vendor: str, product: str, endpoint: str, out_root: str,
     ucm_conf.write_product_conf(conf, text, endpoint, section="DRC")
     written.append(conf)
     return written
+
+
+def write_ucm_tarball(prop, vendor: str, product: str, endpoint: str, out_dir: str,
+                      blob_root: str, installed_conf: str = "",
+                      log: Callable[[str], None] = print) -> Tuple[str, List[str]]:
+    """Write the DRC and multiband DRC blobs and the product configuration
+    as a tar.gz file into ``out_dir``, to be extracted into the UCM2 blob
+    root, as the EQ tarball of sof_eq.generate.write_ucm_tarball. The
+    installed product configuration and the EQ tarball of the same product
+    in ``out_dir`` are merged into it. Returns the tarball path and the
+    other written paths."""
+    from . import ucm_conf
+
+    ucm_conf.validate_dmi_field("sys_vendor", vendor)
+    ucm_conf.validate_dmi_field("product_name", product)
+    ucm_conf.validate_endpoint(endpoint)
+
+    def write_tree(tree: str, ctl_dir: str) -> List[str]:
+        return write_outputs(prop, vendor, product, endpoint, tree, blob_root, ctl_dir=ctl_dir)
+    return ucm_conf.write_tarball(out_dir, ucm_conf.tarball_name(vendor, product, endpoint, "drc"),
+                                  vendor, product, installed_conf, write_tree, log)
+
+
+def export_ucm_tarball(prop, vendor: str, product: str, endpoint: str, out_dir: str,
+                       target=None, blob_root: str = "/usr/share/alsa/ucm2/blobs/sof",
+                       log: Callable[[str], None] = print) -> List[str]:
+    """Export the DRC tarball of :func:`write_ucm_tarball`, merged with the
+    product configuration installed on ``target`` (None for no merge).
+    Returns the written paths, the tarball first."""
+    from . import ucm_conf
+
+    ucm_conf.validate_dmi_field("sys_vendor", vendor)
+    ucm_conf.validate_dmi_field("product_name", product)
+    ucm_conf.validate_endpoint(endpoint)
+    installed = "" if target is None else \
+        ucm_conf.read_installed_conf(target, blob_root, vendor, product, log)
+    tar_path, files = write_ucm_tarball(prop, vendor, product, endpoint, out_dir, blob_root,
+                                        installed, log)
+    return [tar_path] + files
 
 
 def apply_blobs(target, card: int, prop, endpoint: str = "speaker",

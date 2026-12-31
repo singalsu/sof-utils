@@ -222,10 +222,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--blob-root", default="/usr/share/alsa/ucm2/blobs/sof",
                    help="blob directory used in the UCM product configuration")
     p.add_argument("--no-blobs", action="store_true", help="do not write the blobs")
+    p.add_argument("--tarball", action="store_true",
+                   help="write into --out a tar.gz of the blobs and the product config to "
+                        "extract into --blob-root, merged with the product config installed "
+                        "on the device and with the EQ tarball in --out, instead of a UCM2 "
+                        "tree")
     p.add_argument("--apply", action="store_true",
                    help="write the blob into the DRC or MBDRC control of the speaker card "
                         "and switch it on, e.g. to listen to it")
-    p.add_argument("--ssh", metavar="USER@HOST", help="the device for --apply")
+    p.add_argument("--ssh", metavar="USER@HOST", help="the device for --apply and whose "
+                   "installed product config is merged into the --tarball (default: this "
+                   "machine)")
     p.add_argument("--card", type=int, metavar="N",
                    help="the card for --apply (default: the card of the detected speaker)")
 
@@ -699,13 +706,22 @@ def cmd_drc(args) -> int:
                   "use --vendor and --product")
         else:
             print()
-            for fn in drc_blob.write_outputs(prop, vendor, product, args.endpoint, args.out,
-                                             args.blob_root):
+            if args.tarball:
+                from .target import Target
+                from .ucm_conf import tarball_install_hint
+                files = drc_blob.export_ucm_tarball(prop, vendor, product, args.endpoint,
+                                                    args.out, Target(args.ssh), args.blob_root)
+                hint = tarball_install_hint(files[0], args.blob_root)
+            else:
+                from .ucm_conf import install_hint
+                files = drc_blob.write_outputs(prop, vendor, product, args.endpoint, args.out,
+                                               args.blob_root)
+                hint = install_hint(args.out, args.blob_root, vendor, product, args.endpoint,
+                                    section="DRC")
+            for fn in files:
                 print(f"Wrote {fn}")
-            from .ucm_conf import install_hint
             print()
-            for line in install_hint(args.out, args.blob_root, vendor, product,
-                                     args.endpoint, section="DRC"):
+            for line in hint:
                 print(line)
     if args.apply:
         from . import devices

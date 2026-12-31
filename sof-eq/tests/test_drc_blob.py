@@ -181,6 +181,65 @@ class TestApply(unittest.TestCase):
 
 
 class TestCli(unittest.TestCase):
+    def test_eq_and_drc_tarballs(self):
+        import tarfile
+        meas = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data",
+                            "mls_synthetic_speaker.txt")
+
+        def extract(path, root):
+            with tarfile.open(path) as tar:
+                tar.extractall(root, filter="data") if hasattr(tarfile, "data_filter") \
+                    else tar.extractall(root)
+
+        def tree(root):
+            return sorted(os.path.relpath(os.path.join(dp, f), root)
+                          for dp, _dn, fs in os.walk(root) for f in fs)
+
+        with tempfile.TemporaryDirectory() as d:
+            csv = thd.save_result(bass_limited(), d, "x")[0]
+            out_dir, root = os.path.join(d, "export"), os.path.join(d, "root")
+            os.makedirs(root)
+            design = ["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", out_dir,
+                      "--tarball", "--blob-root", root, meas]
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertIn(main(design), (0, 1))
+                self.assertEqual(main(["drc", csv, "--out", out_dir, "--tarball",
+                                       "--blob-root", root]), 0)
+            # The EQ of the first export is found and merged
+            self.assertIn("speaker_acme_laptop_1_iir.txt", out.getvalue())
+            eq_tar = os.path.join(out_dir, "speaker_acme_laptop_1_ucm2.tar.gz")
+            drc_tar = os.path.join(out_dir, "speaker_acme_laptop_1_drc_ucm2.tar.gz")
+            self.assertIn(f"Merging with {eq_tar}", out.getvalue())
+            self.assertIn("sudo tar -xzf", out.getvalue())
+            self.assertFalse(os.path.exists(os.path.join(out_dir, "ipc4")))
+            # The newest tarball alone has both, and so have both extracted
+            # in the export order
+            for tars in ([drc_tar], [eq_tar, drc_tar]):
+                with tempfile.TemporaryDirectory() as r:
+                    for t in tars:
+                        extract(t, r)
+                    self.assertEqual(tree(r), [
+                        "ipc4/drc/speaker_acme_laptop_1_drc.bin",
+                        "ipc4/eq_fir/speaker_acme_laptop_1_fir.bin",
+                        "ipc4/eq_iir/speaker_acme_laptop_1_iir.bin",
+                        "ipc4/multiband_drc/speaker_acme_laptop_1_mbdrc.bin",
+                        "product_configs/ACME/LAPTOP-1-speaker-eq.txt",
+                        "product_configs/ACME/LAPTOP-1.conf"])
+                    with open(os.path.join(r, "product_configs/ACME/LAPTOP-1.conf")) as fh:
+                        text = fh.read()
+                    self.assertEqual(text.count("# sof-eq speaker EQ begin"), 1)
+                    self.assertEqual(text.count("# sof-eq speaker DRC begin"), 1)
+                    self.assertIn("SpeakerIirBlob", text)
+                    self.assertIn("SpeakerDrcBlob", text)
+            # A new EQ export keeps the DRC of the other tarball
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertIn(main(design), (0, 1))
+            with tempfile.TemporaryDirectory() as r:
+                extract(eq_tar, r)
+                self.assertIn("ipc4/drc/speaker_acme_laptop_1_drc.bin", tree(r))
+                with open(os.path.join(r, "product_configs/ACME/LAPTOP-1.conf")) as fh:
+                    self.assertEqual(fh.read().count("# sof-eq speaker DRC begin"), 1)
+
     def test_drc_writes_blobs(self):
         with tempfile.TemporaryDirectory() as d:
             csv = thd.save_result(bass_limited(), d, "x")[0]
@@ -230,6 +289,26 @@ class TestEq(unittest.TestCase):
         for v in resp:
             self.assertAlmostEqual(v, -6.02, places=2)
         self.assertIsNone(drc_eq.load_eq([]))
+
+    def test_eq_of_a_tarball_export(self):
+        # A --tarball export has only the sof-ctl text blobs in the output
+        from sof_eq import blob as eqblob
+        from sof_eq import drc_eq
+        with tempfile.TemporaryDirectory() as d, tempfile.TemporaryDirectory() as t:
+            write_eq(t, "speaker_acme_laptop_1")
+            for kind in ("iir", "fir"):
+                data = eqblob.read_blob_file(os.path.join(t, "ipc4", f"eq_{kind}",
+                                                          f"speaker_acme_laptop_1_{kind}.bin"))
+                eqblob.write_sofctl_txt(os.path.join(d, "sof-ctl", f"eq_{kind}",
+                                                     f"speaker_acme_laptop_1_{kind}.txt"), data)
+            paths = drc_eq.eq_blob_paths(d, "speaker_acme_laptop_1")
+            self.assertEqual([os.path.basename(p) for p in paths],
+                             ["speaker_acme_laptop_1_iir.txt", "speaker_acme_laptop_1_fir.txt"])
+            self.assertAlmostEqual(drc_eq.load_eq(paths).loss_db, 6.02, places=2)
+            # The binary blobs of the UCM2 tree come first
+            write_eq(d, "speaker_acme_laptop_1")
+            self.assertTrue(all(p.endswith(".bin")
+                                for p in drc_eq.eq_blob_paths(d, "speaker_acme_laptop_1")))
 
     def test_design_with_eq(self):
         import numpy as np

@@ -44,10 +44,14 @@ class EqInfo:
 
 def eq_blob_paths(out_root: str, base: str) -> Sequence[str]:
     """The IIR and FIR blobs that sof-eq design writes for ``base``, e.g.
-    speaker_acme_laptop_1, those that exist."""
-    cands = [os.path.join(out_root, "ipc4", "eq_iir", f"{base}_iir.bin"),
-             os.path.join(out_root, "ipc4", "eq_fir", f"{base}_fir.bin")]
-    return [p for p in cands if os.path.isfile(p)]
+    speaker_acme_laptop_1, those that exist. The binary blobs of the UCM2
+    tree, else the sof-ctl text blobs, e.g. of a --tarball export."""
+    out = []
+    for kind in ("iir", "fir"):
+        cands = [os.path.join(out_root, "ipc4", f"eq_{kind}", f"{base}_{kind}.bin"),
+                 os.path.join(out_root, "sof-ctl", f"eq_{kind}", f"{base}_{kind}.txt")]
+        out += [p for p in cands if os.path.isfile(p)][:1]
+    return out
 
 
 def eq_response_db(iir: Optional[eqblob.EqBlob], fir: Optional[eqblob.EqBlob],
