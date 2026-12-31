@@ -128,6 +128,29 @@ class TestCli(unittest.TestCase):
             self.assertEqual(len(os.listdir(os.path.join(d, "plots"))), 4)
 
 
+    def test_design_limits_the_correction_for_a_built_in_mic(self):
+        # A measurement that rises in the treble as with a microphone in the
+        # laptop lid is corrected up to 2 kHz only, unless --correct-up-to
+        import numpy as np
+        x = np.loadtxt(os.path.join(DATA, "mls_synthetic_speaker.txt"), delimiter=",",
+                       comments="#")
+        x[:, 1:] += np.interp(np.log(x[:, :1]), np.log([1, 2000, 10000, 1e5]), [0, 0, 20, 20])
+        with tempfile.TemporaryDirectory() as d:
+            lid = os.path.join(d, "mls-acme_laptop_1_dmic.txt")
+            np.savetxt(lid, x, delimiter=", ", fmt="%.3f")
+            with contextlib.redirect_stdout(io.StringIO()) as so:
+                rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                           lid])
+            self.assertIn(rc, (0, 1))
+            self.assertIn("laptop lid", so.getvalue())
+            self.assertIn("Correct up to: 2000 Hz", so.getvalue())
+            with open(os.path.join(d, "product_configs", "ACME", "LAPTOP-1.conf")) as fh:
+                self.assertIn("correction     = [-, 2000] Hz", fh.read())
+            with contextlib.redirect_stdout(io.StringIO()) as so:
+                main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,
+                      "--correct-up-to", "4000", lid])
+            self.assertNotIn("Correct up to", so.getvalue())
+
     def test_design_names_from_the_measurements(self):
         import numpy as np
         from sof_eq import measure, mls

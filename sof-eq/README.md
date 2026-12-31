@@ -66,7 +66,14 @@ same as with the Octave tools.
   does not correct below and above those frequencies, the target is held
   at its level there, e.g. to leave the bass alone or when the microphone
   response is not reliable at high frequencies. The FIR band is limited to
-  the same range. The IIR fit band alone does not do that, the fit follows
+  the same range and the full weight IIR fit band ends at its upper end,
+  the user interface shows them in the IIR fit to and FIR band to fields.
+  A measurement that is more than 4 dB higher at 10 - 16 kHz than at
+  1 kHz, as measured with a microphone in the laptop lid, is corrected up
+  to 2 kHz only without `--correct-up-to`, with a warning, and the user
+  interface sets the Correct field so when the measurements are loaded,
+  measured or checked. The IIR fit band alone does not limit the
+  correction: the fit follows
   the target with a lower weight from 100 Hz up to 12 kHz, and holds the
   EQ gain at 12 kHz up to 24 kHz, without a treble shelf or a low-pass
   that the uncertain measurement there would suggest. The IIR fit band
@@ -224,6 +231,11 @@ Notes for the measurement:
   first, e.g. `amixer -c 0 sset Speaker on`.
 - Aim for a capture peak level between -30 and -1 dBFS, the measurement
   prints a warning outside it. Adjust the speaker volume control.
+- Measure with an external measurement microphone. A microphone in the
+  laptop lid reads the treble 7 - 31 dB too high on the measured laptops,
+  it matches a measurement microphone roughly only up to 1.5 - 4 kHz, and
+  repeated captures do not average the positions since it moves with the
+  lid. The measurement and the design warn about such a response.
 - The programme signal phases are random, the EQ level can differ by a few
   tenths of a dB from the Octave tool design of the same measurement.
 

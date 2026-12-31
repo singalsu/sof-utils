@@ -67,7 +67,9 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--correct-from", type=float, metavar="HZ",
                    help="no EQ correction below HZ, the target is held at its level there")
     p.add_argument("--correct-up-to", type=float, metavar="HZ",
-                   help="no EQ correction above HZ, the target is held at its level there")
+                   help="no EQ correction above HZ, the target is held at its level there "
+                        "(default: no limit, 2000 for a measurement that rises in the "
+                        "treble as with a microphone in the laptop lid)")
     p.add_argument("--tarball", action="store_true",
                    help="write into --out a tar.gz of the blobs and the product config to "
                         "extract into --blob-root, merged with the product config installed "
@@ -182,6 +184,11 @@ def cmd_measure(args, design_after: bool = False) -> Optional[str]:
         from .plot import measurement_spec
         _plot(measurement_spec(result.response, f"Measured frequency response: {meas_id}"),
               os.path.join(args.dir, f"mls-{meas_id}.png"))
+    from .generate import describe_built_in_mic, load_measurement
+    warning = describe_built_in_mic(load_measurement(os.path.join(args.dir, f"mls-{meas_id}.txt"),
+                                                     verbose=False))
+    if warning:
+        print(warning)
     if design_after:
         args.vendor = args.vendor or vendor
         args.product = args.product or product
@@ -256,6 +263,18 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if args.max_boost < 0:
         print("The maximum boost must not be negative", file=sys.stderr)
         return 2
+    correct_up_to = args.correct_up_to
+    if correct_up_to is None:
+        from .generate import auto_correct_up_to, describe_built_in_mic, load_measurement
+        try:
+            m = load_measurement(meas, verbose=False)
+        except (OSError, ValueError) as e:
+            print(f"Cannot read the measurements: {e}", file=sys.stderr)
+            return 2
+        correct_up_to = auto_correct_up_to(m)
+        if correct_up_to is not None:
+            print(describe_built_in_mic(m))
+            print(f"Correct up to: {correct_up_to:g} Hz")
     lowpass = args.lowpass
     if lowpass is None:
         from .generate import auto_lowpass, load_measurement
@@ -271,7 +290,7 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
         return 2
     opt = LevySmOptions(n_bq=args.n_bq, highpass=highpass, lowpass=lowpass,
                         fmin=fit_from, max_boost=args.max_boost,
-                        f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
+                        f_correct_lo=args.correct_from, f_correct_hi=correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):
         print("The FIR length must be odd and at least 15, or 0 for no FIR", file=sys.stderr)
         return 2

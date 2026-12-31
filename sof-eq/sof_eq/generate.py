@@ -27,7 +27,7 @@ import numpy as np
 from . import blob as eqblob
 from .clip_test import ClipResult, clip_test
 from .design import EqDesign, compute, parametric_target_db, preprocess_responses
-from .levy_sm import LevySmOptions, adapt_lowpass, levy_sm_fit
+from .levy_sm import LevySmOptions, adapt_lowpass, levy_sm_fit, smooth_noct
 from .loudness import speaker_loudness_change_db
 from .parametric import PEQ_HP2, PEQ_LP2
 from .program_noise import program_noise
@@ -237,6 +237,48 @@ def describe_lowpass(lowpass: float, max_boost: float) -> str:
             f"{max_boost:g} dB max boost in the treble")
 
 
+# A microphone in the laptop lid, near the speakers, gives a measured
+# response that rises in the treble: on the measured laptops 7 - 14 dB more
+# at 10 - 16 kHz than at 1 kHz, the measurement microphones at most 0.8 dB.
+# It matches a measurement microphone roughly up to 1.5 - 4 kHz, the EQ
+# then corrects only up to 2 kHz.
+BUILT_IN_MIC_TREBLE_DB = 4.0
+BUILT_IN_MIC_CORRECT_UP_TO_HZ = 2000.0
+
+
+def treble_over_1k_db(meas: Measurement) -> Optional[float]:
+    """The mean level at 10 - 16 kHz over the level at 1 kHz of the 1
+    octave smoothed measurement, None if it does not cover the band."""
+    f = np.asarray(meas.f, dtype=float)
+    m = np.asarray(meas.m_db, dtype=float)
+    valid = np.isfinite(m) & (f > 0)
+    band = valid & (f >= 10000) & (f <= 16000)
+    if not np.any(band) or not np.any(valid & (f <= 1000)) or not np.any(valid & (f >= 1000)):
+        return None
+    s = smooth_noct(f, m, 1, valid)
+    return float(np.mean(s[band]) - np.interp(np.log(1000), np.log(f[valid]), s[valid]))
+
+
+def auto_correct_up_to(meas: Measurement) -> Optional[float]:
+    """The upper end of the EQ correction for a measurement: 2 kHz if the
+    response rises in the treble as measured with a built-in microphone,
+    see :func:`treble_over_1k_db`, None for no limit."""
+    t = treble_over_1k_db(meas)
+    return BUILT_IN_MIC_CORRECT_UP_TO_HZ if t is not None and t > BUILT_IN_MIC_TREBLE_DB else None
+
+
+def describe_built_in_mic(meas: Measurement) -> str:
+    """A warning for a measurement with the treble rise of a built-in
+    microphone, empty for others."""
+    if auto_correct_up_to(meas) is None:
+        return ""
+    return (f"Warning: the measurement is {treble_over_1k_db(meas):.0f} dB higher at 10 - 16 kHz "
+            f"than at 1 kHz, as measured with a microphone in the laptop lid. It matches a "
+            f"measurement microphone roughly only up to 2 kHz, so the EQ corrects up to "
+            f"{BUILT_IN_MIC_CORRECT_UP_TO_HZ:g} Hz. Measure with an external measurement "
+            f"microphone for a full EQ.")
+
+
 def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,
                 highpass: float = 80.0, lowpass: float = 10000.0) -> EqDesign:
     """Equalizer setup of sof_ucm2_eq_generate.m for a measurement. The
@@ -278,6 +320,10 @@ def design_eq(meas: Measurement, opt: Optional[LevySmOptions] = None,
         raise ValueError(f"The programme crest factor must be over 1 and at most 10: {crest:g}")
     if opt is None:
         opt = LevySmOptions()
+    # Above the correction range the target is held, the full weight IIR
+    # fit band ends there too
+    if opt.f_correct_hi is not None and opt.f_correct_hi < opt.fmax:
+        opt = dataclasses.replace(opt, fmax=max(opt.f_correct_hi, opt.fmin))
     # The FIR does not correct outside the IIR correction range either
     fir_opt = dataclasses.replace(fir_opt or FirOptions())
     if opt.f_correct_lo is not None:
