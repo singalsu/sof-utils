@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import os
-from typing import List, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 from . import __version__
 from .measure import DMI_PRODUCT_KEY, DMI_VENDOR_KEY
@@ -22,6 +22,9 @@ from .measure import DMI_PRODUCT_KEY, DMI_VENDOR_KEY
 SETTING_PREFIX = "sof-eq"
 # The value of a correction range end without a limit
 NO_LIMIT = "none"
+
+# The settings that may be without a limit
+OPTIONAL = ("correct_from_hz", "correct_up_to_hz")
 
 # The settings in the file order: name, type and description. The names
 # are the design inputs as given, before the design limits the bands to
@@ -94,9 +97,9 @@ def design_data_text(eq, sys_vendor: str, product_name: str, endpoint: str) -> s
            "#",
            "# The averaged measured response that the EQ was designed from, as",
            "# [frequency in Hz, magnitude in dB] rows, and the design settings.",
-           "# Load this file as a measurement into sof-eq, the user interface or",
-           "# the design command, and give these settings to repeat the design,",
-           "# or change some of them.",
+           "# Load this file alone as a measurement into the sof-eq user interface",
+           "# or design command to repeat the design with these settings, or change",
+           "# some of them in the design fields or with the command options.",
            "#",
            f"# {DMI_VENDOR_KEY}: {sys_vendor}",
            f"# {DMI_PRODUCT_KEY}: {product_name}",
@@ -124,3 +127,54 @@ def write_design_data(path: str, eq, sys_vendor: str, product_name: str,
         os.makedirs(d, exist_ok=True)
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(design_data_text(eq, sys_vendor, product_name, endpoint))
+
+
+def read_design_settings(path: str) -> Dict[str, object]:
+    """The design settings in the comment lines of a design data file as a
+    dict of the names of :data:`SETTINGS` to values, None for a correction
+    range end without a limit. Empty for a file without them, e.g. a
+    measurement file. Raises ValueError for a bad value and OSError if the
+    file cannot be read."""
+    types = {name: t for name, t, _d in SETTINGS}
+    prefix = f"# {SETTING_PREFIX} "
+    found: Dict[str, object] = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if not line.lstrip().startswith(("#", "%")):
+                if line.strip():
+                    break           # the data rows, the settings are before them
+                continue
+            if not line.startswith(prefix):
+                continue
+            name, sep, rest = line[len(prefix):].partition(":")
+            name = name.strip()
+            if not sep or name not in types:
+                continue            # e.g. the first line, "# sof-eq speaker EQ design data"
+            words = rest.split()
+            text = words[0] if words else ""
+            try:
+                if text == NO_LIMIT and name in OPTIONAL:
+                    value = None
+                elif types[name] is str:
+                    if not text:
+                        raise ValueError
+                    value = text
+                else:
+                    value = types[name](text)
+                    if not math.isfinite(value):
+                        raise ValueError
+            except ValueError:
+                raise ValueError(f"{path}: bad design setting {name}: {text!r}") from None
+            found[name] = value
+    return found
+
+
+def measurement_settings(files: Sequence[str]) -> Tuple[Dict[str, object], str]:
+    """The design settings to use for the measurement files ``files``:
+    the settings of a single design data file and its path. Several files
+    are a new average, their settings are not used, an empty dict and the
+    path of a file with settings is returned then, or an empty path."""
+    with_settings = [fn for fn in files if read_design_settings(fn)]
+    if len(files) == 1 and with_settings:
+        return read_design_settings(files[0]), files[0]
+    return {}, with_settings[0] if with_settings else ""

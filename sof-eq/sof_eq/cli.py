@@ -32,18 +32,20 @@ def _add_measure_args(p: argparse.ArgumentParser) -> None:
 
 
 def _add_design_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--endpoint", default="speaker",
+    # The options without an argparse default get the settings of a
+    # loaded design data file or the default in _resolve_design_args()
+    p.add_argument("--endpoint",
                    help="endpoint, e.g. speaker or headphone (default: speaker)")
     p.add_argument("--out", default="ucm2_blobs_sof",
                    help="output directory for the UCM2 blobs tree (default: ucm2_blobs_sof)")
-    p.add_argument("--n-bq", type=int, default=3,
+    p.add_argument("--n-bq", type=int,
                    help="number of fitted IIR biquads, plus the HP2, 0 for the HP2 only "
                         "(default: 3)")
-    p.add_argument("--crest", type=float, default=3.0, metavar="X",
+    p.add_argument("--crest", type=float, metavar="X",
                    help="crest factor (peak / RMS) of the programme signal that sets the EQ "
                         "level, 2 as in the SOF Octave tool is a strict worst case "
                         "(default: 3)")
-    p.add_argument("--fir-length", type=int, default=63, metavar="N",
+    p.add_argument("--fir-length", type=int, metavar="N",
                    help="FIR taps, odd and at least 15, 0 for a pass-through FIR "
                         "(default: 63)")
     p.add_argument("--highpass", type=float, metavar="HZ",
@@ -53,7 +55,7 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--fit-from", type=float, metavar="HZ",
                    help="start of the IIR fit band (default: an octave under the bass -3 dB "
                         "point of the smoothed measurement)")
-    p.add_argument("--max-boost", type=float, default=LevySmOptions.max_boost, metavar="DB",
+    p.add_argument("--max-boost", type=float, metavar="DB",
                    help="most EQ boost over the mid band level, a larger boost lowers the "
                         "EQ level and the loudness more (default: "
                         f"{LevySmOptions.max_boost:g})")
@@ -61,7 +63,7 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                    help="target low-pass frequency, higher for a flat target up to higher "
                         "frequencies (default: 10000, lowered for a speaker that falls "
                         "fast in the treble so the target asks for at most the max boost)")
-    p.add_argument("--headroom", type=float, default=1.0, metavar="DB",
+    p.add_argument("--headroom", type=float, metavar="DB",
                    help="EQ output peak of the IEC 60268-1 programme signal under full scale "
                         "(default: 1)")
     p.add_argument("--correct-from", type=float, metavar="HZ",
@@ -96,7 +98,8 @@ def build_parser() -> argparse.ArgumentParser:
                    "measurement files)")
     p.add_argument("--product", help="DMI product_name, e.g. LAPTOP-1 (default: from the "
                    "measurement files)")
-    p.add_argument("meas", nargs="+", help="[freq, resp...] measurement text files")
+    p.add_argument("meas", nargs="+", help="[freq, resp...] measurement text files, or an "
+                   "EQ design data file whose settings are used unless given as options")
     _add_design_args(p)
     p.add_argument("--ssh", metavar="USER@HOST", help="the device whose installed product "
                    "config is merged into the --tarball (default: this machine)")
@@ -228,11 +231,61 @@ def _dmi_from_measurements(args, meas: List[str]) -> bool:
     return True
 
 
+# The design options with an argparse default of None: the args attribute,
+# the setting name of the design data file and the default
+DESIGN_DEFAULTS = [
+    ("endpoint", "endpoint", "speaker"),
+    ("n_bq", "fitted_biquads", LevySmOptions.n_bq),
+    ("crest", "crest_factor", 3.0),
+    ("fir_length", "fir_length", 63),
+    ("max_boost", "max_boost_db", LevySmOptions.max_boost),
+    ("headroom", "headroom_db", 1.0),
+]
+# The options that are automatic without a setting: the args attribute and
+# the setting name
+DESIGN_AUTO = [
+    ("highpass", "highpass_hz"),
+    ("fit_from", "fit_from_hz"),
+    ("lowpass", "lowpass_hz"),
+    ("correct_from", "correct_from_hz"),
+    ("correct_up_to", "correct_up_to_hz"),
+]
+
+
+def _resolve_design_args(args, meas: List[str]) -> Optional[dict]:
+    """Fill the design options not given with the settings of a single
+    loaded EQ design data file, and the options with a default with it.
+    Returns the settings used, or None with an error message if the files
+    cannot be read."""
+    from .design_data import measurement_settings
+
+    try:
+        stored, path = measurement_settings(meas)
+    except (OSError, ValueError) as e:
+        print(f"Cannot read the measurements: {e}", file=sys.stderr)
+        return None
+    if stored:
+        print(f"Settings     : from {path}, options given replace them")
+    elif path:
+        print(f"Note: the design settings of {path} are not used with several "
+              "measurements")
+    for attr, name, default in DESIGN_DEFAULTS:
+        if getattr(args, attr) is None:
+            setattr(args, attr, stored.get(name, default))
+    for attr, name in DESIGN_AUTO:
+        if getattr(args, attr) is None and stored.get(name) is not None:
+            setattr(args, attr, stored[name])
+    return stored
+
+
 def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     """Design the EQ and write the blobs."""
     from .generate import FirOptions, generate
     from .ucm_conf import install_hint
 
+    stored = _resolve_design_args(args, meas)
+    if stored is None:
+        return 2
     if not args.vendor or not args.product:
         if not _dmi_from_measurements(args, meas):
             return 2
@@ -264,7 +317,8 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
         print("The maximum boost must not be negative", file=sys.stderr)
         return 2
     correct_up_to = args.correct_up_to
-    if correct_up_to is None:
+    # "none" in the design data file is no limit, not automatic
+    if correct_up_to is None and "correct_up_to_hz" not in stored:
         from .generate import auto_correct_up_to, describe_built_in_mic, load_measurement
         try:
             m = load_measurement(meas, verbose=False)
@@ -288,8 +342,11 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if not 0 < lowpass < 24000:
         print("The target low-pass must be between 0 and 24000 Hz", file=sys.stderr)
         return 2
+    # No options for these, the settings of a design data file or the
+    # defaults
     opt = LevySmOptions(n_bq=args.n_bq, highpass=highpass, lowpass=lowpass,
-                        fmin=fit_from, max_boost=args.max_boost,
+                        fmin=fit_from, fmax=stored.get("fit_to_hz", LevySmOptions.fmax),
+                        max_boost=args.max_boost,
                         f_correct_lo=args.correct_from, f_correct_hi=correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):
         print("The FIR length must be odd and at least 15, or 0 for no FIR", file=sys.stderr)
@@ -297,7 +354,9 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if args.n_bq < 0:
         print("The number of fitted biquads must not be negative", file=sys.stderr)
         return 2
-    fir = FirOptions(length=args.fir_length)
+    fir = FirOptions(length=args.fir_length, fmin=stored.get("fir_from_hz", FirOptions.fmin),
+                     fmax=stored.get("fir_to_hz", FirOptions.fmax),
+                     beta=stored.get("fir_kaiser_beta", FirOptions.beta))
     if args.tarball:
         return _design_tarball(args, meas, plot_dir, opt, fir)
     res = generate(args.vendor, args.product, args.endpoint, meas, out_root=args.out, opt=opt,

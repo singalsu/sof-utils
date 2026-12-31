@@ -26,6 +26,7 @@ gi.require_version("Gdk", "4.0")
 from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, measure, mls, prep  # noqa: E402
+from .design_data import measurement_settings  # noqa: E402
 from .generate import (DEFAULT_CREST, DesignResult, FirOptions, clip_summary,  # noqa: E402
                        auto_bass, auto_correct_up_to, auto_lowpass, describe_built_in_mic,
                        describe_lowpass, design_blobs,
@@ -400,6 +401,11 @@ class SofEqWindow(Gtk.ApplicationWindow):
                                            "measurements rise in the treble as with a "
                                            "microphone in the laptop lid.")
         self._corr_hi_auto = False       # the limit was set for a built-in microphone
+        # The design data file whose settings are in the fields, and its
+        # Kaiser window beta that has no field
+        self._settings_from = ""
+        self._settings_noted = ""        # the file of the note of unused settings
+        self._fir_beta = f.beta
         self.corr_hi_spin.connect("value-changed", self._on_correct_hi_changed)
         corr = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
         for w in (self.corr_lo_spin, self.corr_hi_spin):
@@ -668,10 +674,26 @@ class SofEqWindow(Gtk.ApplicationWindow):
         """Set the IIR fit start and the high-pass for the checked
         measurements, an octave and two octaves under the bass -3 dB point
         of their smoothed average, and the target low-pass, lowered for a
-        fast treble roll-off of the average."""
+        fast treble roll-off of the average. A single checked EQ design
+        data file sets all the design fields from its settings instead."""
         files = self.checked_measurements()
         if not files:
             return
+        try:
+            stored, path = measurement_settings(files)
+        except (OSError, ValueError) as e:
+            self.log(f"Cannot read the design settings: {e}")
+            stored, path = {}, ""
+        if stored:
+            if path != self._settings_from:
+                self._apply_settings(stored, path)
+            return
+        if path and path != self._settings_noted:
+            self.log(f"The design settings of {os.path.basename(path)} are not used with "
+                     "several measurements")
+        self._settings_noted = path
+        self._settings_from = ""
+        self._fir_beta = FirOptions().beta
         try:
             meas = load_measurement(files, verbose=False)
             bass = auto_bass(meas)
@@ -699,6 +721,38 @@ class SofEqWindow(Gtk.ApplicationWindow):
         self.lp_spin.set_value(lowpass)
         self.log(bass.describe())
         self.log(describe_lowpass(lowpass, self.boost_spin.get_value()))
+
+    def _apply_settings(self, stored: dict, path: str) -> None:
+        """Set the design fields from the settings of the EQ design data
+        file ``path``, instead of the automatic ones, to repeat its design
+        or to change some settings of it."""
+        lo, hi = stored.get("correct_from_hz"), stored.get("correct_up_to_hz")
+        # The correction range first, its handler sets the band ends
+        self.corr_lo_spin.set_value(20 if lo is None else lo)
+        self.corr_hi_spin.set_value(self.corr_hi_spin.get_adjustment().get_upper()
+                                    if hi is None else hi)
+        self._corr_hi_auto = False
+        fields = [("fitted_biquads", self.nbq_spin), ("highpass_hz", self.hp_spin),
+                  ("lowpass_hz", self.lp_spin), ("fit_from_hz", self.fmin_spin),
+                  ("fit_to_hz", self.fmax_spin), ("max_boost_db", self.boost_spin),
+                  ("headroom_db", self.headroom_spin), ("crest_factor", self.crest_spin),
+                  ("fir_length", self.firlen_spin), ("fir_from_hz", self.firmin_spin),
+                  ("fir_to_hz", self.firmax_spin)]
+        for name, spin in fields:
+            if name not in stored:
+                continue
+            adj = spin.get_adjustment()
+            if not adj.get_lower() <= stored[name] <= adj.get_upper():
+                self.log(f"The {name} {stored[name]:g} of the design data is outside "
+                         f"{adj.get_lower():g} - {adj.get_upper():g}, limited")
+            spin.set_value(stored[name])
+        if "endpoint" in stored:
+            self.endpoint_entry.set_text(stored["endpoint"])
+        self._fir_beta = stored.get("fir_kaiser_beta", FirOptions().beta)
+        self._settings_from = path
+        self.log(f"Design settings from {os.path.basename(path)}")
+        if self._fir_beta != FirOptions().beta:
+            self.log(f"FIR Kaiser window beta {self._fir_beta:g} of the design data")
 
     def _on_correct_hi_changed(self, spin: Gtk.SpinButton) -> None:
         """The IIR fit band and the FIR band end at the upper end of the
@@ -1001,7 +1055,8 @@ class SofEqWindow(Gtk.ApplicationWindow):
                             f_correct_hi=hi if hi < 20000 else None)
         length = self.firlen_spin.get_value_as_int()
         fir = FirOptions(length=length + (1 - length % 2) if length else 0,
-                         fmin=self.firmin_spin.get_value(), fmax=self.firmax_spin.get_value())
+                         fmin=self.firmin_spin.get_value(), fmax=self.firmax_spin.get_value(),
+                         beta=self._fir_beta)
         return opt, fir, self.headroom_spin.get_value(), self.crest_spin.get_value()
 
     def _on_firlen_changed(self, spin: Gtk.SpinButton) -> None:

@@ -147,6 +147,10 @@ same as with the Octave tools.
 ./sof-eq design --plots data data/mls-*.txt
 ./sof-eq design --vendor ACME --product LAPTOP-1 --plots data data/mls-*.txt
 
+# Design again from the EQ design data of an earlier design, with its
+# settings and two fitted biquads:
+./sof-eq design --n-bq 2 ucm2_blobs_sof/product_configs/ACME/LAPTOP-1-speaker-eq.txt
+
 # Measure a device over SSH:
 ./sof-eq run --ssh root@dut --prep
 
@@ -198,10 +202,17 @@ measurement that the EQ was designed from, as a measurement file of
 [frequency in Hz, dB] rows, with the DMI names and the design settings in
 its `#` comment lines, e.g. `# sof-eq lowpass_hz: 6675`, and the averaged
 measurement files listed. The settings are the ones given to the design,
-`none` for no correction range limit. Load the file as a measurement and
-give the settings to repeat the design later, or change some of them. It
-is installed next to the product config, so the design of an installed EQ
-stays with it.
+`none` for no correction range limit. It is installed next to the product
+config, so the design of an installed EQ stays with it.
+
+Load the file alone as a measurement to repeat the design later, or to
+change some of its settings. `sof-eq design <file>` uses its settings,
+also the IIR fit band end, the FIR band and the FIR Kaiser window beta
+that have no options, and the options given replace them, e.g.
+`--n-bq 2`. The user interface sets the design fields from it when it is
+the only checked measurement, a field changed by hand stays until the
+measurements change. With other measurements checked, the average is a
+new design with the automatic settings.
 
 Install by copying `ipc4/`, the product config and the EQ design data
 into the UCM2 `blobs/sof/` directory, usually
