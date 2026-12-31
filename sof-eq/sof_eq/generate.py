@@ -58,11 +58,12 @@ class Measurement:
 @dataclass
 class FirOptions:
     """FIR options of the design, defaults as in sof_ucm2_eq_generate.m
-    except the Kaiser window beta."""
+    except the band end and the Kaiser window beta."""
 
     length: int = 63            # 0 for a pass-through FIR
     fmin: float = 400.0
-    fmax: float = 7000.0
+    fmax: float = 12000.0       # 7 kHz in the SOF Octave tool, up to the soft upper
+                                # edge of the IIR fit band, the EQ gain is held above it
     beta: float = 6.0           # 10 in the SOF Octave tool, a lower beta follows
                                 # the target closer, linear phase is the fallback
 

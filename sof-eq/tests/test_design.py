@@ -53,14 +53,14 @@ class TestGenerate(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         # The crest factor 2, the 12 dB maximum boost, the 1/3 octave fit
-        # target smoothing, no fit weight above 12 kHz and the FIR Kaiser
-        # window beta 10 of the SOF Octave tool, for the comparison with its
-        # reference design
+        # target smoothing, no fit weight above 12 kHz, the 7 kHz FIR band end
+        # and the FIR Kaiser window beta 10 of the SOF Octave tool, for the
+        # comparison with its reference design
         cls.res = generate.generate("ACME", "LAPTOP-1", "speaker", MEAS,
                                     out_root=cls.tmp.name, verbose=False, crest=2.0,
                                     opt=generate.LevySmOptions(max_boost=12.0, noct=1 / 3,
                                                                hold_hi=False),
-                                    fir_opt=generate.FirOptions(beta=10.0))
+                                    fir_opt=generate.FirOptions(fmax=7000.0, beta=10.0))
 
     @classmethod
     def tearDownClass(cls):
@@ -244,6 +244,13 @@ class TestLevySm(unittest.TestCase):
         self.assertTrue(3000 < lowpass[30.0] < 6000)
         self.assertEqual(lowpass[80.0], 3000)
 
+    def test_fir_band_ends_at_the_iir_soft_edge(self):
+        # The FIR corrects up to where the IIR fit holds the EQ gain
+        from sof_eq.levy_sm import LevySmOptions
+        self.assertEqual(generate.FirOptions().fmax, LevySmOptions().f_hi)
+        eq = generate.design_eq(generate.load_measurement(MEAS, verbose=False), verbose=False)
+        self.assertEqual(eq.fmax_fir, 12000)
+
     def test_auto_lowpass_of_a_measurement(self):
         # The default low-pass for the synthetic speaker, a lower one when its
         # treble falls 24 dB more from 5 kHz to 12 kHz
@@ -301,7 +308,7 @@ class TestCorrectionLimit(unittest.TestCase):
         # The IIR corrects, the FIR is a pass-through
         from sof_eq import ucm_conf
         meas = generate.load_measurement(MEAS, verbose=False)
-        for opt in (generate.LevySmOptions(f_correct_lo=8000),
+        for opt in (generate.LevySmOptions(f_correct_lo=13000),
                     generate.LevySmOptions(f_correct_hi=300)):
             res = generate.design_blobs(meas, opt, None, verbose=False)
             self.assertFalse(res.eq.enable_fir)
