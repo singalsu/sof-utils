@@ -452,6 +452,12 @@ class TestInstallHint(unittest.TestCase):
                       "'/ucm/blobs/sof/product_configs/Dell Inc./Precision 5490-speaker-eq.txt'",
                       text)
         self.assertIn("# sof-eq speaker EQ begin", text)
+        # The DRC section copies the DRC design data, not the EQ one
+        drc = "\n".join(ucm_conf.install_hint("out", "/ucm/blobs/sof", "Dell Inc.",
+                                               "Precision 5490", "speaker", section="DRC"))
+        self.assertIn("sudo cp 'out/product_configs/Dell Inc./Precision 5490-speaker-drc.csv' ",
+                      drc)
+        self.assertNotIn("-eq.txt", drc)
         # The directories first, cp -r into a missing blob root drops ipc4/
         self.assertLess(text.index("sudo mkdir -p"), text.index("sudo cp -r"))
 

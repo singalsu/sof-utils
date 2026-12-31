@@ -388,6 +388,10 @@ class DesignOptions:
     ignore_db: float = DEFAULT_IGNORE_DB     # 0 keeps all frequencies
     input_model: str = DEFAULT_INPUT
     max_reduction_db: float = DEFAULT_MAX_REDUCTION_DB   # 0 for no limit
+    # For the DRC design data only: the speaker volume control of the
+    # boost and max reduction defaults, and the EQ in front of the DRC
+    volume: str = field(default="", compare=False)
+    eq_source: str = field(default="", compare=False)
     _programme: Optional["ProgrammeInput"] = field(default=None, repr=False, compare=False)
 
     def programme(self) -> "ProgrammeInput":
@@ -909,6 +913,9 @@ class Proposal:
     notes: List[str] = field(default_factory=list)
     limited: bool = True        # some frequency has a distortion limit
     selected: bool = False      # the number of bands was given
+    # The design inputs, for the DRC design data
+    res: Optional["thd.ThdResult"] = field(default=None, repr=False)
+    opt: Optional[DesignOptions] = field(default=None, repr=False)
 
 
 def propose(res: "thd.ThdResult", opt: Optional[DesignOptions] = None,
@@ -936,7 +943,7 @@ def propose(res: "thd.ThdResult", opt: Optional[DesignOptions] = None,
     else:
         best = min(d.unused_db for d in designs)
         rec = next(d for d in designs if d.unused_db <= best + opt.band_tol_db)
-    return Proposal(designs, rec, freqs, levels, notes, limited, bands is not None)
+    return Proposal(designs, rec, freqs, levels, notes, limited, bands is not None, res, opt)
 
 
 def describe(design: Design) -> List[str]:

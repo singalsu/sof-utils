@@ -270,8 +270,8 @@ def write_tarball(out_dir: str, tar_name: str, sys_vendor: str, product_name: st
     the tree, seeded with ``installed_conf``. Extracting replaces an
     installed product configuration, so the sections of the other sof-eq
     tarballs of the same product in ``out_dir``, e.g. the EQ when the DRC
-    is exported, are merged into it too, and their blobs and EQ design
-    data are added, so that the newest tarball has all of them. The sof-ctl text blobs are
+    is exported, are merged into it too, and their blobs and EQ and DRC
+    design data are added, so that the newest tarball has all of them. The sof-ctl text blobs are
     written into ``out_dir``/sof-ctl.
 
     Returns the tarball path and the other written paths.
@@ -291,10 +291,11 @@ def write_tarball(out_dir: str, tar_name: str, sys_vendor: str, product_name: st
                 conf = tar.extractfile(conf_rel)
                 other = conf.read().decode("utf-8", errors="replace") if conf else ""
                 for m in tar.getmembers():
-                    # Only plain blob files below ipc4/ and the EQ design
-                    # data of the product, never out of the tree
+                    # Only plain blob files below ipc4/ and the EQ and DRC
+                    # design data of the product, never out of the tree
                     parts = m.name.split("/")
-                    data = (m.name.startswith(data_prefix) and m.name.endswith("-eq.txt")
+                    data = (m.name.startswith(data_prefix)
+                            and m.name.endswith(("-eq.txt", "-drc.csv"))
                             and "/" not in m.name[len(data_prefix):])
                     if m.isfile() and (parts[0] == "ipc4" or data) and ".." not in parts \
                             and not m.name.startswith("/"):
@@ -376,11 +377,12 @@ def install_hint(out_root: str, blob_root: str, sys_vendor: str, product_name: s
         f"    sudo cp -r {q(os.path.join(out_root, 'ipc4'))} {q(blob_root)}/",
         f"    sudo cp -n {q(os.path.join(out_root, conf))} {q(os.path.join(blob_root, conf))}",
     ]
-    if section == "EQ":
-        # The EQ design data next to the product config
-        data = os.path.join("product_configs", sys_vendor, f"{product_name}-{endpoint}-eq.txt")
-        lines[0] = (f"To install, copy the blobs, the product config and the EQ design data "
-                    f"into {blob_root}/, e.g.")
+    # The design data of the section next to the product config
+    suffix = {"EQ": "eq.txt", "DRC": "drc.csv"}.get(section)
+    if suffix:
+        data = os.path.join("product_configs", sys_vendor, f"{product_name}-{endpoint}-{suffix}")
+        lines[0] = (f"To install, copy the blobs, the product config and the {section} design "
+                    f"data into {blob_root}/, e.g.")
         lines.append(f"    sudo cp {q(os.path.join(out_root, data))} "
                      f"{q(os.path.join(blob_root, data))}")
     return lines + [

@@ -799,23 +799,28 @@ def write_csv(path: str, res: ThdResult) -> None:
     """Write the measured points. Comment lines before the header carry the
     threshold, metric, noise level and levels."""
     with open(path, "w", newline="") as fh:
-        fh.write(f"# sof-eq thd: metric={res.metric} threshold_pct={res.threshold_pct:g} "
-                 f"noise_dbfs={_fmt(res.noise_db, 1)}\n")
-        fh.write("# freqs_hz=" + ",".join(f"{f:g}" for f in res.freqs) + "\n")
-        fh.write("# levels_dbfs=" + ",".join(f"{v:g}" for v in res.levels_db) + "\n")
-        if res.vendor or res.product:
-            fh.write(f"# vendor: {res.vendor}\n# product: {res.product}\n")
-        if res.volume:
-            fh.write(f"# volume_control={res.volume}\n")
-        for w in res.warnings:
-            fh.write(f"# warning: {w}\n")
-        wr = csv.writer(fh)
-        wr.writerow(CSV_FIELDS)
-        for p in res.points:
-            harm = list(p.harmonics_db) + [math.nan] * (N_HARMONICS - 1 - len(p.harmonics_db))
-            wr.writerow([f"{p.freq:g}", f"{p.level_db:g}", p.status, _fmt(p.thdn * 100, 4),
-                         _fmt(p.thd * 100, 4), _fmt(p.fund_db, 2),
-                         _fmt(p.peak_db, 2)] + [_fmt(h, 2) for h in harm])
+        write_csv_to(fh, res)
+
+
+def write_csv_to(fh, res: ThdResult) -> None:
+    """Write the file of :func:`write_csv` into the open text file ``fh``."""
+    fh.write(f"# sof-eq thd: metric={res.metric} threshold_pct={res.threshold_pct:g} "
+             f"noise_dbfs={_fmt(res.noise_db, 1)}\n")
+    fh.write("# freqs_hz=" + ",".join(f"{f:g}" for f in res.freqs) + "\n")
+    fh.write("# levels_dbfs=" + ",".join(f"{v:g}" for v in res.levels_db) + "\n")
+    if res.vendor or res.product:
+        fh.write(f"# vendor: {res.vendor}\n# product: {res.product}\n")
+    if res.volume:
+        fh.write(f"# volume_control={res.volume}\n")
+    for w in res.warnings:
+        fh.write(f"# warning: {w}\n")
+    wr = csv.writer(fh)
+    wr.writerow(CSV_FIELDS)
+    for p in res.points:
+        harm = list(p.harmonics_db) + [math.nan] * (N_HARMONICS - 1 - len(p.harmonics_db))
+        wr.writerow([f"{p.freq:g}", f"{p.level_db:g}", p.status, _fmt(p.thdn * 100, 4),
+                     _fmt(p.thd * 100, 4), _fmt(p.fund_db, 2),
+                     _fmt(p.peak_db, 2)] + [_fmt(h, 2) for h in harm])
 
 
 def _float(s: str) -> float:

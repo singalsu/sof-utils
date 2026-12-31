@@ -231,9 +231,9 @@ def write_outputs(prop, vendor: str, product: str, endpoint: str, out_root: str,
                   blob_root: str, generator: str = "sof-eq",
                   ctl_dir: Optional[str] = None) -> List[str]:
     """Write the DRC and multiband DRC blobs, the sof-ctl text blobs (into
-    ``ctl_dir``, default ``out_root``/sof-ctl) and the DRC section of the
-    UCM2 product configuration into ``out_root``. Returns the written
-    paths."""
+    ``ctl_dir``, default ``out_root``/sof-ctl), the DRC section of the
+    UCM2 product configuration and the DRC design data next to it into
+    ``out_root``. Returns the written paths."""
     from . import blob as eqblob
     from . import ucm_conf
     from .drc_design import describe
@@ -262,6 +262,12 @@ def write_outputs(prop, vendor: str, product: str, endpoint: str, out_root: str,
     conf = os.path.join(out_root, "product_configs", vendor, f"{product}.conf")
     ucm_conf.write_product_conf(conf, text, endpoint, section="DRC")
     written.append(conf)
+    if prop.res is not None and prop.opt is not None:
+        # The measurement, the settings and the EQ, to repeat or change the design
+        from .drc_data import drc_data_path, write_drc_data
+        data = drc_data_path(out_root, vendor, product, endpoint)
+        write_drc_data(data, prop, vendor, product, endpoint)
+        written.append(data)
     return written
 
 

@@ -104,6 +104,7 @@ class TestOutputs(unittest.TestCase):
             self.assertEqual(rel, [
                 "ipc4/drc/speaker_acme_laptop_1_drc.bin",
                 "ipc4/multiband_drc/speaker_acme_laptop_1_mbdrc.bin",
+                "product_configs/ACME/LAPTOP-1-speaker-drc.csv",
                 "product_configs/ACME/LAPTOP-1.conf",
                 "sof-ctl/drc/speaker_acme_laptop_1_drc.txt",
                 "sof-ctl/multiband_drc/speaker_acme_laptop_1_mbdrc.txt"])
@@ -116,6 +117,61 @@ class TestOutputs(unittest.TestCase):
                       '"/blobs/ipc4/drc/speaker_acme_laptop_1_drc.bin"', conf)
         self.assertIn("Define.PostMixerAnalogPlaybackSpeakerMbdrcBlob", conf)
         self.assertTrue(conf.startswith("# sof-eq speaker DRC begin"))
+
+    def test_drc_data_reproduces_the_design(self):
+        # The DRC design data has the measurement, the settings and the EQ
+        # response, a design from them gives the same blobs
+        import numpy as np
+        from sof_eq import drc_data
+        f = np.geomspace(20.0, 20000.0, 400)
+        opt = dd.DesignOptions(margin_db=1.5, boost_db=4.0, knee=8.0, ratio=6.0,
+                               notch=False, max_reduction_db=10.0, volume="sw",
+                               eq_loss_db=4.321, eq_f=f,
+                               eq_db=-4.0 - 3.0 * np.exp(-((np.log(f / 300.0)) ** 2)),
+                               eq_source="x_iir.bin, x_fir.bin, programme level loss")
+        prop = dd.propose(bass_limited(), opt, bands=2)
+        with tempfile.TemporaryDirectory() as d:
+            files = db.write_outputs(prop, "Dell Inc.", "Precision 5490", "speaker", d,
+                                     "/blobs")
+            fn = os.path.join(d, "product_configs", "Dell Inc.",
+                              "Precision 5490-speaker-drc.csv")
+            self.assertIn(fn, files)
+            with open(fn, encoding="utf-8") as fh:
+                text = fh.read()
+            # The measurement file of the thd command, with the DMI names and
+            # the volume control of the design
+            res = thd.read_csv(fn)
+        self.assertEqual((res.vendor, res.product, res.volume),
+                         ("Dell Inc.", "Precision 5490", "sw"))
+        self.assertEqual([(p.freq, p.level_db, p.status) for p in res.points],
+                         [(p.freq, p.level_db, p.status) for p in bass_limited().points])
+        settings, eq_f, eq_db = {}, [], []
+        for line in text.splitlines():
+            if line.startswith("# sof-eq drc eq_response: "):
+                fi, di = line.split(": ")[1].split()
+                eq_f.append(float(fi))
+                eq_db.append(float(di))
+            elif line.startswith("# sof-eq drc ") and ": " in line:
+                name, _, rest = line[len("# sof-eq drc "):].partition(": ")
+                settings[name] = rest.split()[0]
+        self.assertEqual(settings, {
+            "endpoint": "speaker", "bands": "2", "margin_db": "1.5", "boost_db": "4",
+            "max_reduction_db": "10", "knee_db": "8", "ratio": "6", "ignore_db": "40",
+            "notch": "no", "input": "programme", "band_tol_db": "1", "eq_loss_db": "4.321"})
+        self.assertIn("# EQ in front of the DRC: x_iir.bin, x_fir.bin, programme level loss",
+                      text)
+        again = dd.propose(res, dd.DesignOptions(margin_db=1.5, boost_db=4.0, knee=8.0,
+                                                 ratio=6.0, notch=False,
+                                                 max_reduction_db=10.0, eq_loss_db=4.321,
+                                                 eq_f=eq_f, eq_db=eq_db), bands=2)
+        for a, b in zip(db.output_designs(prop), db.output_designs(again)):
+            self.assertEqual(db.design_blob(a), db.design_blob(b))
+        # Without an EQ and with the recommended number of bands
+        prop = dd.propose(bass_limited())
+        text = drc_data.drc_data_text(prop, "ACME", "LAPTOP-1", "speaker")
+        self.assertIn("# sof-eq drc bands: auto ", text)
+        self.assertIn("# sof-eq drc eq_loss_db: none ", text)
+        self.assertNotIn("eq_response", text)
 
     def test_single_band_recommended_writes_best_multiband(self):
         prop = dd.propose(bass_limited(), bands=1)
@@ -223,6 +279,7 @@ class TestCli(unittest.TestCase):
                         "ipc4/eq_fir/speaker_acme_laptop_1_fir.bin",
                         "ipc4/eq_iir/speaker_acme_laptop_1_iir.bin",
                         "ipc4/multiband_drc/speaker_acme_laptop_1_mbdrc.bin",
+                        "product_configs/ACME/LAPTOP-1-speaker-drc.csv",
                         "product_configs/ACME/LAPTOP-1-speaker-eq.txt",
                         "product_configs/ACME/LAPTOP-1.conf"])
                     with open(os.path.join(r, "product_configs/ACME/LAPTOP-1.conf")) as fh:

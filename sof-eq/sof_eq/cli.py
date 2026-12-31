@@ -696,7 +696,7 @@ def cmd_drc(args) -> int:
     opt = dd.DesignOptions(margin_db=args.margin, knee=args.knee, ratio=args.ratio,
                            boost_db=boost, band_tol_db=args.band_tol,
                            notch=not args.no_notch, ignore_db=args.ignore_db,
-                           input_model=args.input, max_reduction_db=max_red)
+                           input_model=args.input, max_reduction_db=max_red, volume=volume)
     print(f"Volume control: {thd.VOLUME_NAMES[volume]} ({src}), boost {boost:+g} dB, "
           f"max reduction {max_red:g} dB")
     if args.ratio < 1 or args.knee < 0 or args.margin < 0 or boost < 0:

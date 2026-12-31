@@ -435,7 +435,7 @@ class DrcPage:
             return
         opt = dd.DesignOptions(margin_db=margin, knee=knee, ratio=ratio, boost_db=boost,
                                notch=notch, ignore_db=ignore, input_model=opts[11],
-                               max_reduction_db=opts[12])
+                               max_reduction_db=opts[12], volume=opts[13])
         if eq is not None:
             drc_eq.use_eq(opt, eq)
 

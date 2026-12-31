@@ -352,8 +352,21 @@ The `drc` command writes:
 ucm2_blobs_sof/ipc4/drc/<endpoint>_<vendor>_<product>_drc.bin
 ucm2_blobs_sof/ipc4/multiband_drc/<endpoint>_<vendor>_<product>_mbdrc.bin
 ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>.conf
+ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-drc.csv
 ucm2_blobs_sof/sof-ctl/{drc,multiband_drc}/<endpoint>_<vendor>_<product>_{drc,mbdrc}.txt
 ```
+
+The DRC design data `<PRODUCT_NAME>-<endpoint>-drc.csv` is the distortion
+measurement that the DRC was designed from, as a `thd-<id>.csv` file with
+the DMI names and the volume control of the design. Its `#` comment lines
+before the measurement have the DRC settings, e.g.
+`# sof-eq drc margin_db: 1`, `auto` bands for the recommended number, and
+the EQ in front of the DRC: its loss added to the boost, `none` without
+an EQ, and its magnitude response as `# sof-eq drc eq_response: <Hz> <dB>`
+lines, so that the design does not need the EQ blobs. Load the file as
+the measurement and give the settings to repeat the design later, or
+change some of them. It is installed next to the product config, as the
+EQ design data.
 
 The vendor and product names are the DMI `sys_vendor` and `product_name`
 values of the device (`/sys/devices/virtual/dmi/id/`), `run` reads them
@@ -428,11 +441,12 @@ sudo cp 'ucm2_blobs_sof/product_configs/<SYS_VENDOR>/<PRODUCT_NAME>-<endpoint>-e
 product config and the EQ design data relative to the `blobs/sof/`
 directory, and the sof-ctl text blobs. The user interface adds the plots
 into the folder, the commands write them as without `--tarball`.
-`drc --tarball` writes the DRC and multiband DRC blobs as
-`<endpoint>_<vendor>_<product>_drc_ucm2.tar.gz`. The UCM2 tree is built
-in a temporary directory, and the product config installed on the
-target, if any, is merged into it, so extracting the tarball on that
-target keeps the EQs of the other endpoints. The target of
+`drc --tarball` and Export UCM of the DRC page write the DRC and
+multiband DRC blobs and the DRC design data as
+`<endpoint>_<vendor>_<product>_drc_ucm2.tar.gz`. The UCM2 tree is built in
+a temporary directory, and the product config installed on the target,
+if any, is merged into it, so extracting the tarball on that target
+keeps the EQs of the other endpoints. The target of
 `design --tarball` and `drc --tarball` is this machine unless `--ssh` is
 given:
 

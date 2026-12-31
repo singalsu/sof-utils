@@ -147,5 +147,6 @@ def use_eq(opt, eq: EqInfo) -> None:
     loss in the boost and its response limiting the DRC input."""
     f = np.geomspace(20.0, 20000.0, 400)
     opt.eq_loss_db = eq.loss_db
+    opt.eq_source = f"{', '.join(os.path.basename(p) for p in eq.paths)}, {eq.loss_kind} loss"
     opt.eq_f = f
     opt.eq_db = eq.response_db(f, opt.fs)
