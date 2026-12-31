@@ -27,7 +27,7 @@ import numpy as np
 from . import blob as eqblob
 from .clip_test import ClipResult, clip_test
 from .design import EqDesign, compute, parametric_target_db, preprocess_responses
-from .levy_sm import LevySmOptions, levy_sm_fit
+from .levy_sm import LevySmOptions, adapt_lowpass, levy_sm_fit
 from .loudness import speaker_loudness_change_db
 from .parametric import PEQ_HP2, PEQ_LP2
 from .program_noise import program_noise
@@ -210,6 +210,30 @@ def auto_bass(meas: Measurement) -> BassSettings:
         fit, hp = max(corner / 2, f_meas), corner / 4
     return BassSettings(float(round(min(max(fit, FIT_FROM_MIN_HZ), FIT_FROM_MAX_HZ))),
                         float(round(min(max(hp, HIGHPASS_MIN_HZ), HIGHPASS_MAX_HZ))), corner)
+
+
+DEFAULT_LOWPASS_HZ = 10000.0
+
+
+def auto_lowpass(meas: Measurement, highpass: float = DEFAULT_HIGHPASS_HZ,
+                 max_boost: float = LevySmOptions.max_boost,
+                 lowpass: float = DEFAULT_LOWPASS_HZ) -> float:
+    """The target low-pass of a measurement: ``lowpass``, lowered for a
+    speaker that falls faster in the treble until the target asks for at
+    most ``max_boost`` there, see :func:`sof_eq.levy_sm.adapt_lowpass`.
+    The target high-pass is at ``highpass``."""
+    f, m_db, _m_db_s, t_db = smoothed_measurement(meas, highpass, lowpass)
+    opt = LevySmOptions(highpass=highpass, lowpass=lowpass, max_boost=max_boost)
+    return adapt_lowpass(f, t_db - m_db, 48e3, opt)
+
+
+def describe_lowpass(lowpass: float, max_boost: float) -> str:
+    """How the target low-pass of :func:`auto_lowpass` was chosen, for a
+    log line."""
+    if lowpass >= DEFAULT_LOWPASS_HZ:
+        return f"Target low-pass {lowpass:g} Hz, the default"
+    return (f"Target low-pass {lowpass:g} Hz, lowered from {DEFAULT_LOWPASS_HZ:g} Hz for the "
+            f"{max_boost:g} dB max boost in the treble")
 
 
 def base_design(meas: Measurement, fir_opt: Optional[FirOptions] = None,

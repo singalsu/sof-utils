@@ -235,6 +235,13 @@ class TestGui(unittest.TestCase):
         from sof_eq.generate import auto_bass, load_measurement
         self.assertEqual(opt.highpass,
                          auto_bass(load_measurement([MEAS], verbose=False)).highpass)
+        # The target low-pass of the loaded measurement, see auto_lowpass(),
+        # the field can be changed before the design
+        from sof_eq.generate import auto_lowpass
+        self.assertEqual(opt.lowpass, auto_lowpass(load_measurement([MEAS], verbose=False),
+                                                   opt.highpass, opt.max_boost))
+        self.win.lp_spin.set_value(7000)
+        self.assertEqual(self.win._design_options()[0].lowpass, 7000)
         self.assertIsNone(opt.f_correct_lo)
         self.assertIsNone(opt.f_correct_hi)
         self.win.hp_spin.set_value(120)

@@ -57,9 +57,10 @@ def _add_design_args(p: argparse.ArgumentParser) -> None:
                    help="most EQ boost over the mid band level, a larger boost lowers the "
                         "EQ level and the loudness more (default: "
                         f"{LevySmOptions.max_boost:g})")
-    p.add_argument("--lowpass", type=float, default=10000.0, metavar="HZ",
+    p.add_argument("--lowpass", type=float, metavar="HZ",
                    help="target low-pass frequency, higher for a flat target up to higher "
-                        "frequencies (default: 10000)")
+                        "frequencies (default: 10000, lowered for a speaker that falls "
+                        "fast in the treble so the target asks for at most the max boost)")
     p.add_argument("--headroom", type=float, default=1.0, metavar="DB",
                    help="EQ output peak of the IEC 60268-1 programme signal under full scale "
                         "(default: 1)")
@@ -255,7 +256,20 @@ def cmd_design(args, meas: List[str], plot_dir: Optional[str]) -> int:
     if args.max_boost < 0:
         print("The maximum boost must not be negative", file=sys.stderr)
         return 2
-    opt = LevySmOptions(n_bq=args.n_bq, highpass=highpass, lowpass=args.lowpass,
+    lowpass = args.lowpass
+    if lowpass is None:
+        from .generate import auto_lowpass, load_measurement
+        try:
+            lowpass = auto_lowpass(load_measurement(meas, verbose=False), highpass,
+                                   args.max_boost)
+        except (OSError, ValueError) as e:
+            print(f"Cannot read the measurements: {e}", file=sys.stderr)
+            return 2
+        print(f"Target LP    : {lowpass:g} Hz")
+    if not 0 < lowpass < 24000:
+        print("The target low-pass must be between 0 and 24000 Hz", file=sys.stderr)
+        return 2
+    opt = LevySmOptions(n_bq=args.n_bq, highpass=highpass, lowpass=lowpass,
                         fmin=fit_from, max_boost=args.max_boost,
                         f_correct_lo=args.correct_from, f_correct_hi=args.correct_up_to)
     if args.fir_length != 0 and (args.fir_length < 15 or args.fir_length % 2 == 0):

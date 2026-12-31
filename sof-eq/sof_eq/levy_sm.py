@@ -18,7 +18,7 @@ from typing import List, Optional, Sequence
 import numpy as np
 from scipy import interpolate, signal
 
-from .parametric import PEQ_HP2, define_parametric_eq
+from .parametric import PEQ_HP2, PEQ_LP2, define_parametric_eq
 
 
 @dataclass
@@ -27,7 +27,8 @@ class LevySmOptions:
 
     n_bq: int = 3                 # number of biquads to fit, order 2 * n_bq
     highpass: float = 80.0        # fixed HP2 frequency in Hz
-    lowpass: float = 10000.0      # LP2 frequency of the EQ target in Hz, not in the IIR
+    lowpass: float = 10000.0      # LP2 frequency of the EQ target in Hz, not in the IIR,
+                                  # the highest one for adapt_lowpass()
     fixed: Optional[List[List[float]]] = None  # fixed rows, default the HP2 at highpass
     fmin: float = 150.0           # fit band in Hz, weight 1
     fmax: float = 8000.0
@@ -91,6 +92,64 @@ def _row_db(row, f, fs):
     for pi_ in p:
         den *= zz - pi_
     return 20 * np.log10(np.abs(num / den) + 1e-12)
+
+
+# The target low-pass is lowered from LevySmOptions.lowpass in 1/12 octave
+# steps, not under LOWPASS_MIN_HZ, until the smoothed correction from
+# LOWPASS_CHECK_HZ up to the IIR fit band edge f_hi is at most the max boost
+# over the mid band level
+LOWPASS_MIN_HZ = 3000.0
+LOWPASS_CHECK_HZ = 5000.0
+LOWPASS_STEP_OCT = 1 / 12
+
+
+def _correction(f, d_db, fs, opt: "LevySmOptions", valid):
+    """The correction by the fitted biquads, without the fixed rows and
+    held outside the correction range, as fitted by :func:`levy_sm_fit`."""
+    h_fixed = np.zeros(f.shape)
+    for row in opt.fixed_rows():
+        h_fixed += _row_db(row, f, fs)
+    d_c = d_db - h_fixed
+    # No correction outside the range: the correction continues at its
+    # level at the range edges, the fixed rows still apply there
+    lo, hi = opt.f_correct_lo, opt.f_correct_hi
+    for edge, hold in ((lo, f < (lo or 0)), (hi, f > (hi or np.inf))):
+        if edge is not None:
+            d_c[valid & hold] = np.interp(np.log(edge), np.log(f[valid]), d_c[valid])
+    return d_c, h_fixed
+
+
+def adapt_lowpass(f: Sequence[float], d_db: Sequence[float], fs: float,
+                  opt: "LevySmOptions") -> float:
+    """Return the target low-pass frequency for the correction ``d_db``
+    (target minus measurement) that was computed with the target low-pass
+    ``opt.lowpass``.
+
+    A small speaker falls faster in the treble than the target low-pass,
+    the correction then asks for a large treble boost on the least certain
+    part of the measurement. The low-pass is lowered from ``opt.lowpass``
+    until the correction, smoothed as for the fit, from 5 kHz to the IIR
+    fit band edge is at most ``opt.max_boost`` over the mid band level, the
+    same limit as for the bass, but not under 3 kHz.
+    """
+    f = np.asarray(f, dtype=float).ravel()
+    d_db = np.asarray(d_db, dtype=float).ravel()
+    valid = np.isfinite(d_db)
+    d_c, _h = _correction(f, d_db, fs, opt, valid)
+    f_top = min(opt.f_hi, opt.f_correct_hi or np.inf)
+    band = valid & (f >= LOWPASS_CHECK_HZ) & (f <= f_top)
+    jm = valid & (f >= 500) & (f <= 5000)
+    if not np.any(band) or not np.any(jm):
+        return float(opt.lowpass)
+    lp0 = _row_db([PEQ_LP2, opt.lowpass, 0, 0], f, fs)
+    fc = float(opt.lowpass)
+    while True:
+        d_lp = _row_db([PEQ_LP2, fc, 0, 0], f, fs) - lp0
+        d_s = smooth_noct(f, d_c + d_lp, opt.noct, valid)
+        ref = np.median(d_s[jm])
+        if np.max(d_s[band]) - ref <= opt.max_boost or fc <= LOWPASS_MIN_HZ:
+            return fc
+        fc = float(round(max(fc * 2 ** -LOWPASS_STEP_OCT, LOWPASS_MIN_HZ)))
 
 
 def _minphase(m_db: np.ndarray) -> np.ndarray:
@@ -164,15 +223,7 @@ def levy_sm_fit(f: Sequence[float], d_db: Sequence[float], fs: float,
     # The smoothing and the boost limits apply to the correction by the
     # fitted biquads, without the fixed rows. Otherwise a limited boost
     # makes the fit boost against the fixed high-pass and cancel it.
-    h_fixed = np.zeros(f.shape)
-    for row in opt.fixed_rows():
-        h_fixed += _row_db(row, f, fs)
-    d_c = d_db - h_fixed
-    # No correction outside the range: the correction continues at its
-    # level at the range edges, the fixed rows still apply there
-    for edge, hold in ((lo, f < (lo or 0)), (hi, f > (hi or np.inf))):
-        if edge is not None:
-            d_c[valid & hold] = np.interp(np.log(edge), np.log(f[valid]), d_c[valid])
+    d_c, h_fixed = _correction(f, d_db, fs, opt, valid)
     d_s = smooth_noct(f, d_c, opt.noct, valid)
     jm = valid & (f >= 500) & (f <= 5000)
     ref = np.median(d_s[jm])
