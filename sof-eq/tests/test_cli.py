@@ -183,6 +183,44 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(main(["design", "--out", out, m4]), 2)
             self.assertIn("use --vendor and --product", se.getvalue())
 
+    def test_design_from_design_data(self):
+        # The settings of an EQ design data file repeat its design, the
+        # options given replace them
+        with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
+            rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out",
+                       os.path.join(d, "a"), "--n-bq", "2", "--max-boost", "6",
+                       "--correct-up-to", "5000", "--fir-length", "31",
+                       os.path.join(DATA, "mls_synthetic_speaker.txt")])
+            self.assertIn(rc, (0, 1))
+            data = os.path.join(d, "a", "product_configs", "ACME", "LAPTOP-1-speaker-eq.txt")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = main(["design", "--out", os.path.join(d, "b"), data])
+            self.assertIn(rc, (0, 1))
+            self.assertIn(f"Settings     : from {data}", out.getvalue())
+            for sub in ("ipc4/eq_iir/speaker_acme_laptop_1_iir.bin",
+                        "ipc4/eq_fir/speaker_acme_laptop_1_fir.bin",
+                        "product_configs/ACME/LAPTOP-1-speaker-eq.txt"):
+                with open(os.path.join(d, "a", sub), "rb") as a, \
+                        open(os.path.join(d, "b", sub), "rb") as b:
+                    if sub.endswith(".bin"):
+                        self.assertEqual(a.read(), b.read(), sub)
+                    else:
+                        # The same settings and data, the averaged file differs
+                        self.assertEqual([x for x in a if b"Averaged" not in x and
+                                          b"mls_synthetic" not in x and b"-eq.txt" not in x],
+                                         [x for x in b if b"Averaged" not in x and
+                                          b"mls_synthetic" not in x and b"-eq.txt" not in x])
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = main(["design", "--out", os.path.join(d, "c"), "--n-bq", "1", data])
+            with open(os.path.join(d, "c", "product_configs", "ACME",
+                                   "LAPTOP-1-speaker-eq.txt"), encoding="utf-8") as fh:
+                text = fh.read()
+        self.assertIn("# sof-eq fitted_biquads: 1 ", text)
+        self.assertIn("# sof-eq max_boost_db: 6 ", text)
+        self.assertIn("# sof-eq correct_up_to_hz: 5000 ", text)
+        self.assertIn("# sof-eq fir_length: 31 ", text)
+
     def test_design_target_lowpass(self):
         from sof_eq.generate import base_design, load_measurement
         from sof_eq.parametric import PEQ_LP2
@@ -198,8 +236,11 @@ class TestCli(unittest.TestCase):
 
     def test_max_boost(self):
         # 8 dB by default, the experts can take a larger loudness loss
-        from sof_eq.cli import build_parser
-        args = build_parser().parse_args(["design", "x.txt"])
+        from sof_eq.cli import _resolve_design_args, build_parser
+        meas = [os.path.join(DATA, "mls_synthetic_speaker.txt")]
+        args = build_parser().parse_args(["design"] + meas)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(_resolve_design_args(args, meas), {})
         self.assertEqual(args.max_boost, 8.0)
         with tempfile.TemporaryDirectory() as d, contextlib.redirect_stdout(io.StringIO()):
             rc = main(["design", "--vendor", "ACME", "--product", "LAPTOP-1", "--out", d,

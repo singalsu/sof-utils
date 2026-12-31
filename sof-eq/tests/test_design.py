@@ -494,6 +494,37 @@ class TestDesignData(unittest.TestCase):
             "fir_from_hz": "400", "fir_to_hz": "12000", "fir_kaiser_beta": "5.5"})
         self.assertEqual(text.count("#     mls_synthetic_speaker.txt"), 2)
 
+    def test_settings_are_read(self):
+        from sof_eq import design_data
+        from sof_eq.levy_sm import LevySmOptions
+        opt = LevySmOptions(n_bq=2, lowpass=6674.199, f_correct_lo=200.0)
+        with tempfile.TemporaryDirectory() as d:
+            res = generate.generate("ACME", "LAPTOP-1", "speaker", MEAS, out_root=d, opt=opt,
+                                    verbose=False)
+            fn = res.files[5]
+            got = design_data.read_design_settings(fn)
+            self.assertEqual(got, dict(design_data.design_settings(res.eq, "speaker")))
+            self.assertEqual((got["fitted_biquads"], got["lowpass_hz"], got["correct_from_hz"],
+                              got["correct_up_to_hz"]), (2, 6674.199, 200.0, None))
+            self.assertIsInstance(got["fitted_biquads"], int)
+            # A measurement file has none, the settings of several files
+            # are not used
+            self.assertEqual(design_data.read_design_settings(MEAS), {})
+            self.assertEqual(design_data.measurement_settings([fn]), (got, fn))
+            self.assertEqual(design_data.measurement_settings([MEAS]), ({}, ""))
+            self.assertEqual(design_data.measurement_settings([MEAS, fn]), ({}, fn))
+            with open(fn, encoding="utf-8") as fh:
+                text = fh.read()
+            for old, new in (("max_boost_db: 8 ", "max_boost_db: none "),
+                             ("fitted_biquads: 2 ", "fitted_biquads: 2.5 "),
+                             ("max_boost_db: 8 ", "max_boost_db: nan ")):
+                self.assertIn(old, text)
+                bad = os.path.join(d, "bad.txt")
+                with open(bad, "w", encoding="utf-8") as fh:
+                    fh.write(text.replace(old, new))
+                with self.assertRaises(ValueError):
+                    design_data.read_design_settings(bad)
+
 
 class TestNames(unittest.TestCase):
     def test_validation(self):

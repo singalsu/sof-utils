@@ -466,6 +466,39 @@ class TestGui(unittest.TestCase):
             self.assertIsNone(opt.f_correct_hi)
             self.assertEqual((opt.fmax, fir.fmax), (8000, 12000))
 
+    def test_design_data_sets_the_fields(self):
+        # A single checked EQ design data file sets the design fields from
+        # its settings, to repeat its design
+        from sof_eq import generate
+        from sof_eq.levy_sm import LevySmOptions
+        opt = LevySmOptions(n_bq=2, highpass=95.0, lowpass=6500.0, fmin=180.0, max_boost=6.0,
+                            f_correct_hi=3000.0)
+        fir = generate.FirOptions(length=47, beta=5.5)
+        with tempfile.TemporaryDirectory() as d:
+            res = generate.generate("ACME", "LAPTOP-1", "headphone", MEAS, out_root=d, opt=opt,
+                                    verbose=False, fir_opt=fir, headroom_db=2.0, crest=4.0)
+            data = res.files[5]
+            self.win.add_measurement(data, checked=True)
+            self.win.meas_rows[0][0].set_active(False)          # the synthetic speaker
+            self.assertEqual(self.win.checked_measurements(), [data])
+            got_opt, got_fir, headroom, crest = self.win._design_options()
+            self.assertEqual(got_opt, LevySmOptions(n_bq=2, highpass=95.0, lowpass=6500.0,
+                                                    fmin=180.0, max_boost=6.0,
+                                                    f_correct_hi=3000.0))
+            self.assertEqual(got_fir, fir)
+            self.assertEqual((headroom, crest), (2.0, 4.0))
+            self.assertEqual(self.win.endpoint_entry.get_text(), "headphone")
+            # A field changed by hand stays when the same file is checked
+            self.win.nbq_spin.set_value(3)
+            self.win._on_meas_toggled()
+            self.assertEqual(self.win.nbq_spin.get_value(), 3)
+            # With the measurement too, the automatic settings and beta
+            self.win.meas_rows[0][0].set_active(True)
+            self.assertEqual(self.win._design_options()[1].beta, generate.FirOptions().beta)
+            self.assertEqual(self.win.hp_spin.get_value(),
+                             generate.auto_bass(generate.load_measurement(
+                                 [MEAS, data], verbose=False)).highpass)
+
     def test_bad_measurement_file_is_skipped(self):
         with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as fh:
             fh.write("2000, 1.0\n4000, 2.0\n")    # no bin at or below 1 kHz
