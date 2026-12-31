@@ -136,7 +136,9 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
     from . import drc_design as dd
     p.add_argument("--bands", type=int, choices=range(1, dd.MAX_BANDS + 1), metavar="N",
                    help="number of bands, 1 is a single band DRC (default: recommend)")
-    p.add_argument("--margin", type=float, default=dd.DEFAULT_MARGIN_DB, metavar="DB",
+    # The options without an argparse default get the settings of a loaded
+    # DRC design data file or the default in cmd_drc()
+    p.add_argument("--margin", type=float, metavar="DB",
                    help=f"output margin under the distortion limits (default: "
                         f"{dd.DEFAULT_MARGIN_DB:g})")
     p.add_argument("--volume", choices=("auto",) + dd.VOLUME_KINDS, default="auto",
@@ -150,9 +152,9 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                         "the EQ, the same in all bands, the EQ level loss is added to it "
                         f"(default: hw {dd.VOLUME_PRESETS['hw'][0]:g}, "
                         f"sw {dd.VOLUME_PRESETS['sw'][0]:g})")
-    p.add_argument("--knee", type=float, default=dd.DEFAULT_KNEE_DB, metavar="DB",
+    p.add_argument("--knee", type=float, metavar="DB",
                    help=f"DRC knee width (default: {dd.DEFAULT_KNEE_DB:g})")
-    p.add_argument("--ratio", type=float, default=dd.DEFAULT_RATIO,
+    p.add_argument("--ratio", type=float,
                    help=f"DRC compression ratio over the knee (default: {dd.DEFAULT_RATIO:g})")
     p.add_argument("--eq-iir", metavar="FILE", help="EQ IIR blob in front of the DRC (default: "
                    "the sof-eq design of the device in --out)")
@@ -162,7 +164,7 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                    help="no notches for narrow dips of the limits, by default a dip "
                         f"{dd.NOTCH_MIN_DB:g} dB under both neighbors gets a notch after the "
                         "bands of a multiband DRC")
-    p.add_argument("--ignore-db", type=float, default=dd.DEFAULT_IGNORE_DB, metavar="DB",
+    p.add_argument("--ignore-db", type=float, metavar="DB",
                    help="ignore the lowest and highest frequencies whose response is DB or "
                         f"more under 1 kHz, 0 keeps all (default: {dd.DEFAULT_IGNORE_DB:g})")
     p.add_argument("--speaker-resp", nargs="+", metavar="FILE",
@@ -171,7 +173,7 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                         "the programme level loss")
     p.add_argument("--no-eq", action="store_true",
                    help="design without the EQ, the boost is then over the DRC input level")
-    p.add_argument("--input", choices=dd.INPUT_MODELS, default=dd.DEFAULT_INPUT,
+    p.add_argument("--input", choices=dd.INPUT_MODELS,
                    help="DRC input of the design: the programme signal through the EQ at "
                         "full scale, or a full scale sine at each frequency, the strict worst "
                         f"case (default: {dd.DEFAULT_INPUT})")
@@ -180,7 +182,7 @@ def _add_drc_args(p: argparse.ArgumentParser) -> None:
                         "to keep it, heavy compression pumps audibly, 0 for no limit "
                         f"(default: hw {dd.VOLUME_PRESETS['hw'][1]:g}, "
                         f"sw {dd.VOLUME_PRESETS['sw'][1]:g})")
-    p.add_argument("--band-tol", type=float, default=dd.DEFAULT_BAND_TOL_DB, metavar="DB",
+    p.add_argument("--band-tol", type=float, metavar="DB",
                    help="recommend the fewest bands whose mean unused output range is within "
                         f"DB of the best (default: {dd.DEFAULT_BAND_TOL_DB:g})")
 
@@ -229,14 +231,15 @@ def build_parser() -> argparse.ArgumentParser:
                                    "bands whose output at full scale input stays under the "
                                    "measured distortion limits, and recommend the number of "
                                    "bands.")
-    p.add_argument("meas", help="thd-<id>.csv file written by the thd command")
+    p.add_argument("meas", help="thd-<id>.csv file written by the thd command, or a DRC design "
+                   "data file whose settings and EQ are used unless given as options")
     _add_drc_args(p)
     p.add_argument("--plots", metavar="DIR", help="write PNG plots of the designs into DIR")
     p.add_argument("--id", dest="meas_id", help="name in the plots and files (default: from "
                    "the measurement file name)")
     p.add_argument("--vendor", help="DMI sys_vendor (default: from the measurement file)")
     p.add_argument("--product", help="DMI product_name (default: from the measurement file)")
-    p.add_argument("--endpoint", default="speaker", help="endpoint (default: speaker)")
+    p.add_argument("--endpoint", help="endpoint (default: speaker)")
     p.add_argument("--out", default="ucm2_blobs_sof",
                    help="output directory for the UCM2 blobs tree (default: ucm2_blobs_sof)")
     p.add_argument("--blob-root", default="/usr/share/alsa/ucm2/blobs/sof",
@@ -681,8 +684,12 @@ def cmd_drc(args) -> int:
     """Propose the DRC settings from a distortion measurement."""
     from . import drc_design as dd
     from . import thd
+    from .drc_data import read_drc_settings
 
     res = thd.read_csv(args.meas)
+    stored, stored_eq = read_drc_settings(args.meas)
+    if stored:
+        print(f"Settings     : from {args.meas}, options given replace them")
     meas_id = args.meas_id or _thd_id(args.meas)
     if args.volume != "auto":
         volume, src = args.volume, "--volume"
@@ -691,12 +698,31 @@ def cmd_drc(args) -> int:
     else:
         volume, src = dd.DEFAULT_VOLUME, "not in the measurement, the default"
     boost, max_red = dd.VOLUME_PRESETS[volume]
+    if args.volume == "auto":
+        # The volume control of the design data is in its measurement, an
+        # other one given takes its defaults
+        boost = stored.get("boost_db", boost)
+        max_red = stored.get("max_reduction_db", max_red)
     boost = boost if args.boost is None else args.boost
     max_red = max_red if args.max_reduction is None else args.max_reduction
-    opt = dd.DesignOptions(margin_db=args.margin, knee=args.knee, ratio=args.ratio,
-                           boost_db=boost, band_tol_db=args.band_tol,
-                           notch=not args.no_notch, ignore_db=args.ignore_db,
-                           input_model=args.input, max_reduction_db=max_red, volume=volume)
+
+    def pick(value, name, default):
+        return value if value is not None else stored.get(name, default)
+
+    args.endpoint = pick(args.endpoint, "endpoint", "speaker")
+    if args.bands is None:
+        args.bands = stored.get("bands")
+    opt = dd.DesignOptions(margin_db=pick(args.margin, "margin_db", dd.DEFAULT_MARGIN_DB),
+                           knee=pick(args.knee, "knee_db", dd.DEFAULT_KNEE_DB),
+                           ratio=pick(args.ratio, "ratio", dd.DEFAULT_RATIO),
+                           boost_db=boost,
+                           band_tol_db=pick(args.band_tol, "band_tol_db",
+                                            dd.DEFAULT_BAND_TOL_DB),
+                           notch=False if args.no_notch else stored.get("notch", True),
+                           ignore_db=pick(args.ignore_db, "ignore_db", dd.DEFAULT_IGNORE_DB),
+                           input_model=pick(args.input, "input", dd.DEFAULT_INPUT),
+                           max_reduction_db=max_red, volume=volume)
+    args.margin, args.knee, args.ratio = opt.margin_db, opt.knee, opt.ratio
     print(f"Volume control: {thd.VOLUME_NAMES[volume]} ({src}), boost {boost:+g} dB, "
           f"max reduction {max_red:g} dB")
     if args.ratio < 1 or args.knee < 0 or args.margin < 0 or boost < 0:
@@ -706,7 +732,11 @@ def cmd_drc(args) -> int:
     vendor = args.vendor or res.vendor
     product = args.product or res.product
     if not args.no_eq:
-        eq = _find_eq(args, vendor, product)
+        if stored and not (args.eq_iir or args.eq_fir):
+            # The EQ of the design data, its "none" is no EQ
+            eq = _stored_eq(args, stored, stored_eq)
+        else:
+            eq = _find_eq(args, vendor, product)
         if eq is not None:
             _use_eq(opt, eq)
     prop = dd.propose(res, opt, args.bands)
@@ -784,6 +814,28 @@ def _find_eq(args, vendor: str, product: str):
     else:
         eq = drc_eq.load_eq(paths)
     print(f"EQ: {', '.join(paths)}")
+    if args.speaker_resp:
+        from .generate import load_measurement
+        meas = load_measurement(args.speaker_resp, verbose=False)
+        drc_eq.with_speaker(eq, meas.f, meas.m_db)
+        print(f"    speaker response: {', '.join(args.speaker_resp)}")
+    print(f"    {eq.loss_kind} loss {eq.loss_db:.1f} dB, added to the boost")
+    return eq
+
+
+def _stored_eq(args, stored: dict, stored_eq):
+    """The EQ of a DRC design data file, its magnitude response and loss,
+    with the loudness loss through --speaker-resp if given. Prints what is
+    used. Returns a drc_eq.EqInfo or None."""
+    from . import drc_eq
+
+    if stored.get("eq_loss_db") is None or stored_eq is None:
+        print("EQ: none in the design data, the boost is over the DRC input level")
+        return None
+    eq = drc_eq.eq_from_response(stored_eq[0], stored_eq[1], stored["eq_loss_db"],
+                                 "the response in the design data")
+    eq.loss_kind = "design data"
+    print(f"EQ: {eq.paths[0]}")
     if args.speaker_resp:
         from .generate import load_measurement
         meas = load_measurement(args.speaker_resp, verbose=False)

@@ -17,6 +17,7 @@ from gi.repository import Gio, GLib, Gtk  # noqa: E402
 
 from . import devices, drc_blob, drc_eq, thd  # noqa: E402
 from . import drc_design as dd  # noqa: E402
+from .drc_data import read_drc_settings  # noqa: E402
 from .plot import drc_specs, save_png, thd_specs  # noqa: E402
 from .target import Target  # noqa: E402
 from .ucm_conf import (UCM_BLOB_ROOT, tarball_install_hint, validate_dmi_field,  # noqa: E402
@@ -41,6 +42,11 @@ class DrcPage:
         self.drc_prop: Optional[dd.Proposal] = None
         self._drc_opts = None       # _drc_options() of the proposal
         self._drc_eq: Optional[drc_eq.EqInfo] = None
+        # The EQ of a loaded DRC design data file, used until the EQ page
+        # has a new design (its id at the load), and its band tolerance
+        self._drc_stored_eq: Optional[drc_eq.EqInfo] = None
+        self._drc_stored_design: Optional[int] = None
+        self._drc_band_tol = dd.DEFAULT_BAND_TOL_DB
 
     def _build_drc_left(self, grid: Gtk.Grid, r: int) -> int:
         from .gui import _heading, _spin
@@ -140,7 +146,9 @@ class DrcPage:
         r += 1
         self.drc_eq_check = Gtk.CheckButton(label="Design with the EQ", active=True)
         self.drc_eq_check.set_tooltip_text("Use the EQ in front of the DRC: the EQ blob files "
-                                           "below, else the EQ designed on the EQ page")
+                                           "below, else the EQ of a loaded DRC design data "
+                                           "file until the EQ page has a new design, else the "
+                                           "EQ designed on the EQ page")
         grid.attach(self.drc_eq_check, 0, r, 2, 1)
         r += 1
         self.drc_eq_iir_entry = Gtk.Entry(placeholder_text="EQ design of the EQ page")
@@ -232,7 +240,8 @@ class DrcPage:
         self.drc_maxred_spin.set_value(max_red)
 
     def load_thd(self, path: str) -> None:
-        """Load a thd-<id>.csv measurement and propose the DRC."""
+        """Load a thd-<id>.csv measurement and propose the DRC. A DRC design
+        data file sets the DRC fields and the EQ from its settings."""
         if not path:
             return
         try:
@@ -240,14 +249,65 @@ class DrcPage:
         except (OSError, ValueError, KeyError) as e:
             self.log(f"Cannot read {path}: {e}")
             return
+        try:
+            stored, stored_eq = read_drc_settings(path)
+        except (OSError, ValueError) as e:
+            self.log(f"Cannot read the DRC design settings: {e}")
+            stored, stored_eq = {}, None
         base = os.path.basename(path)
         base = base[:-4] if base.endswith(".csv") else base
         self._set_thd(res, base[4:] if base.startswith("thd-") else base, path)
         self.log(f"Loaded {path}")
+        if stored:
+            self._apply_drc_settings(stored, stored_eq, path)
         self.on_propose()
+
+    def _apply_drc_settings(self, stored: dict, stored_eq, path: str) -> None:
+        """Set the DRC fields and the EQ in front of the DRC from the
+        settings of the DRC design data file ``path``, to repeat its design
+        or to change some settings of it. The volume control is in its
+        measurement, the boost and max reduction follow it."""
+        bands = stored.get("bands")
+        self.drc_bands_dd.set_selected(bands if bands in range(1, len(BAND_CHOICES)) else 0)
+        for name, spin in (("margin_db", self.drc_margin_spin),
+                           ("boost_db", self.drc_boost_spin),
+                           ("knee_db", self.drc_knee_spin), ("ratio", self.drc_ratio_spin),
+                           ("ignore_db", self.drc_ignore_spin),
+                           ("max_reduction_db", self.drc_maxred_spin)):
+            if name in stored:
+                adj = spin.get_adjustment()
+                if not adj.get_lower() <= stored[name] <= adj.get_upper():
+                    self.log(f"The {name} {stored[name]:g} of the DRC design data is outside "
+                             f"{adj.get_lower():g} - {adj.get_upper():g}, limited")
+                spin.set_value(stored[name])
+        if "notch" in stored:
+            self.drc_notch_check.set_active(stored["notch"])
+        if stored.get("input") in dd.INPUT_MODELS:
+            self.drc_input_dd.set_selected(dd.INPUT_MODELS.index(stored["input"]))
+        if "endpoint" in stored:
+            self.endpoint_entry.set_text(stored["endpoint"])
+        self._drc_band_tol = stored.get("band_tol_db", dd.DEFAULT_BAND_TOL_DB)
+        if stored.get("eq_loss_db") is not None and stored_eq is not None:
+            self._drc_stored_eq = drc_eq.eq_from_response(
+                stored_eq[0], stored_eq[1], stored["eq_loss_db"],
+                f"the response in {os.path.basename(path)}")
+            self._drc_stored_eq.loss_kind = "design data"
+            self._drc_stored_design = id(self.design) if self.design is not None else None
+            self.drc_eq_check.set_active(True)
+            self.drc_eq_iir_entry.set_text("")
+            self.drc_eq_fir_entry.set_text("")
+            eq_note = (", the EQ of the design data until the EQ page has a new design or "
+                       "EQ blob files are given")
+        else:
+            self.drc_eq_check.set_active(False)
+            eq_note = ", designed without an EQ as it was"
+        self.log(f"DRC design settings from {os.path.basename(path)}{eq_note}")
 
     def _set_thd(self, res: thd.ThdResult, meas_id: str, path: str) -> None:
         self.thd_res = res
+        # The settings of a DRC design data file are set after this
+        self._drc_stored_eq = None
+        self._drc_band_tol = dd.DEFAULT_BAND_TOL_DB
         self.thd_id = meas_id
         self.thd_entry.set_text(path)
         self.drc_prop = None
@@ -382,6 +442,12 @@ class DrcPage:
                 self.log(f"Wrote {fn}")
             for w in res.warnings:
                 self.log(f"Warning: {w}")
+            # The design uses the measurement as saved, rounded as in the
+            # file, so that the DRC design data repeats it
+            try:
+                res = thd.read_csv(files[0])
+            except (OSError, ValueError, KeyError) as e:
+                self.log(f"Cannot read {files[0]} back, the design uses the sweep: {e}")
             self._set_thd(res, meas_id, files[0])
             self.on_propose()
 
@@ -411,6 +477,9 @@ class DrcPage:
             return None
         if iir or fir:
             return drc_eq.load_eq_files(iir or None, fir or None)
+        design_id = id(self.design) if self.design is not None else None
+        if self._drc_stored_eq is not None and design_id == self._drc_stored_design:
+            return self._drc_stored_eq
         if self.design is not None:
             eq = drc_eq.eq_from_blobs(self.design.iir_blob, self.design.fir_blob)
             # The speaker response of the design is known: the loudness
@@ -434,6 +503,7 @@ class DrcPage:
             self.log(f"Cannot read the EQ blobs: {e}")
             return
         opt = dd.DesignOptions(margin_db=margin, knee=knee, ratio=ratio, boost_db=boost,
+                               band_tol_db=self._drc_band_tol,
                                notch=notch, ignore_db=ignore, input_model=opts[11],
                                max_reduction_db=opts[12], volume=opts[13])
         if eq is not None:

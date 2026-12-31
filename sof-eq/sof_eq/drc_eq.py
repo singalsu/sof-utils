@@ -39,9 +39,17 @@ class EqInfo:
     # The programme signal RMS loss, the electrical level, or the heard
     # loudness loss through the speaker, see with_speaker()
     loss_kind: str = "programme level"
+    # A magnitude response given as such, e.g. of the DRC design data,
+    # instead of the blobs: frequencies in Hz and dB
+    resp_f: Optional[Sequence[float]] = None
+    resp_db: Optional[Sequence[float]] = None
 
     def response_db(self, f: Sequence[float], fs: int = FS) -> np.ndarray:
         """Magnitude response in dB of the first channel."""
+        if self.resp_f is not None:
+            # Exact at the given frequencies, the grid of use_eq()
+            return np.interp(np.log(np.asarray(f, dtype=float)), np.log(self.resp_f),
+                             self.resp_db)
         return eq_response_db(self.iir, self.fir, f, fs)
 
 
@@ -134,6 +142,14 @@ def eq_from_blobs(iir_blob: Optional[bytes], fir_blob: Optional[bytes],
         return None
     return _eq_info(eqblob.decode_iir_blob(iir_blob) if iir_blob else None,
                     eqblob.decode_fir_blob(fir_blob) if fir_blob else None, [name])
+
+
+def eq_from_response(f: Sequence[float], db: Sequence[float], loss_db: float,
+                     name: str) -> EqInfo:
+    """The EQ of a magnitude response ``db`` at ``f`` and its level loss,
+    e.g. of the DRC design data."""
+    return EqInfo(None, None, [name], loss_db, resp_f=np.asarray(f, dtype=float),
+                  resp_db=np.asarray(db, dtype=float))
 
 
 def _eq_info(iir, fir, used: Sequence[str]) -> EqInfo:

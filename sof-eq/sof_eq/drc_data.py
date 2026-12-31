@@ -7,15 +7,17 @@ The file is written next to the UCM2 product configuration as
 a distortion measurement file as ``thd-<id>.csv`` of the thd command, with
 the settings and the EQ magnitude response in ``#`` comment lines before
 it, so that the DRC design can be repeated or changed later without the
-EQ blobs.
+EQ blobs. The drc command and the DRC page of the user interface take the
+settings of a loaded DRC design data file, see :func:`read_drc_settings`.
 """
 
 from __future__ import annotations
 
 import dataclasses
 import io
+import math
 import os
-from typing import List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 
@@ -97,8 +99,9 @@ def drc_data_text(prop, sys_vendor: str, product_name: str, endpoint: str) -> st
            "# The distortion measurement that the DRC was designed from, as written",
            "# by the sof-eq thd command, the DRC design settings and the magnitude",
            "# response of the EQ in front of the DRC. Load this file into the sof-eq",
-           "# drc command or the DRC page of the user interface, and give these",
-           "# settings to repeat the design, or change some of them.",
+           "# drc command or the DRC page of the user interface to repeat the design",
+           "# with these settings and this EQ, or change some of them in the fields",
+           "# or with the command options.",
            "#"]
     width = max(len(name) for name, _t, _d in SETTINGS)
     desc = {name: d for name, _t, d in SETTINGS}
@@ -129,3 +132,64 @@ def write_drc_data(path: str, prop, sys_vendor: str, product_name: str,
         os.makedirs(d, exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="") as fh:
         fh.write(drc_data_text(prop, sys_vendor, product_name, endpoint))
+
+
+def read_drc_settings(path: str) -> Tuple[Dict[str, object], Optional[Tuple[List[float],
+                                                                           List[float]]]]:
+    """The DRC design settings in the comment lines of a DRC design data
+    file as a dict of the names of :data:`SETTINGS` to values, None for the
+    recommended number of bands and for no EQ, and the EQ magnitude
+    response as ([Hz], [dB]), None without it. Empty for a file without
+    them, e.g. a thd-<id>.csv measurement. Raises ValueError for a bad
+    value and OSError if the file cannot be read."""
+    types = {name: t for name, t, _d in SETTINGS}
+    prefix = f"# {SETTING_PREFIX} "
+    found: Dict[str, object] = {}
+    eq_f: List[float] = []
+    eq_db: List[float] = []
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            if not line.startswith("#"):
+                if line.strip():
+                    break           # the measurement, the settings are before it
+                continue
+            if not line.startswith(prefix):
+                continue
+            name, sep, rest = line[len(prefix):].partition(":")
+            name = name.strip()
+            words = rest.split()
+            try:
+                if name == EQ_RESPONSE:
+                    fi, di = float(words[0]), float(words[1])
+                    if not (math.isfinite(fi) and fi > 0) or math.isnan(di):
+                        raise ValueError
+                    eq_f.append(fi)
+                    eq_db.append(di)
+                    continue
+                if not sep or name not in types:
+                    continue
+                text = words[0] if words else ""
+                if (name, text) in (("bands", AUTO), ("eq_loss_db", NO_EQ)):
+                    value = None
+                elif types[name] is bool:
+                    if text not in ("yes", "no"):
+                        raise ValueError
+                    value = text == "yes"
+                elif types[name] is str:
+                    if not text:
+                        raise ValueError
+                    value = text
+                else:
+                    value = types[name](text)
+                    if not math.isfinite(value):
+                        raise ValueError
+            except (ValueError, IndexError):
+                raise ValueError(f"{path}: bad DRC design setting: {line.strip()}") from None
+            found[name] = value
+    if eq_f and found.get("eq_loss_db") is None:
+        raise ValueError(f"{path}: an EQ response without eq_loss_db")
+    if found.get("eq_loss_db") is not None and len(eq_f) < 2:
+        raise ValueError(f"{path}: eq_loss_db without the EQ response")
+    if any(b <= a for a, b in zip(eq_f, eq_f[1:])):
+        raise ValueError(f"{path}: the EQ response frequencies are not increasing")
+    return found, ((eq_f, eq_db) if eq_f else None)

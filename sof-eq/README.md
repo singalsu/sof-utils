@@ -340,6 +340,10 @@ SOF DRC and multiband DRC settings that keep the speaker under them.
 ./sof-eq drc sof_eq_data/thd-<id>.csv --input sine --max-reduction 0
 ./sof-eq drc sof_eq_data/thd-<id>.csv --volume sw
 
+# Design the DRC again from the DRC design data of an earlier design, with
+# its settings and EQ and three bands:
+./sof-eq drc ucm2_blobs_sof/product_configs/ACME/LAPTOP-1-speaker-drc.csv --bands 3
+
 # Listen to the proposal on the device, then export the blobs as a
 # tarball next to the EQ tarball of the same --out folder:
 ./sof-eq drc sof_eq_data/thd-<id>.csv --apply --ssh root@dut
@@ -363,10 +367,18 @@ before the measurement have the DRC settings, e.g.
 `# sof-eq drc margin_db: 1`, `auto` bands for the recommended number, and
 the EQ in front of the DRC: its loss added to the boost, `none` without
 an EQ, and its magnitude response as `# sof-eq drc eq_response: <Hz> <dB>`
-lines, so that the design does not need the EQ blobs. Load the file as
-the measurement and give the settings to repeat the design later, or
-change some of them. It is installed next to the product config, as the
-EQ design data.
+lines, so that the design does not need the EQ blobs. It is installed
+next to the product config, as the EQ design data.
+
+Load the file as the measurement to repeat the design later, or to change
+some of its settings. `sof-eq drc <file>` uses its settings and its EQ,
+the options given replace them, e.g. `--margin 2`, and `--eq-iir` and
+`--eq-fir` replace the EQ. A `--volume` given uses its boost and max
+reduction defaults instead of the stored ones. The DRC page sets its
+fields from the file and designs with its EQ until the EQ page has a new
+design or EQ blob files are given. After a sweep the DRC page designs
+from the measurement as saved, so the DRC design data repeats the
+proposal exactly.
 
 The vendor and product names are the DMI `sys_vendor` and `product_name`
 values of the device (`/sys/devices/virtual/dmi/id/`), `run` reads them

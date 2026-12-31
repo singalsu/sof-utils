@@ -714,6 +714,42 @@ class TestGui(unittest.TestCase):
             self.assertIn("# sof-eq speaker DRC begin", conf)
             self.assertTrue(any(n.startswith("drc-") for n in
                                 os.listdir(os.path.join(out, "plots"))))
+            # The DRC design data repeats the design: the fields and the EQ
+            self.assertIn("product_configs/ACME/LAPTOP-1-speaker-drc.csv", names)
+            from sof_eq import drc_blob
+            with tarfile.open(drc_tar) as tar:
+                data = tar.extractfile("product_configs/ACME/LAPTOP-1-speaker-drc.csv").read()
+                blobs = [tar.extractfile(f"ipc4/{k}/speaker_acme_laptop_1_{n}.bin").read()
+                         for k, n in (("drc", "drc"), ("multiband_drc", "mbdrc"))]
+            fn = os.path.join(d, "LAPTOP-1-speaker-drc.csv")
+            with open(fn, "wb") as fh:
+                fh.write(data)
+            margin = w.drc_margin_spin.get_value()
+            w.drc_margin_spin.set_value(margin + 2)
+            w.drc_notch_check.set_active(not w.drc_notch_check.get_active())
+            notch = w.drc_prop.opt.notch
+            w.drc_prop = None
+            w.load_thd(fn)
+            self.assertTrue(self._wait(lambda: not w.busy and w.drc_prop is not None))
+            self.assertEqual(w.drc_margin_spin.get_value(), margin)
+            self.assertEqual(w.drc_notch_check.get_active(), notch)
+            buf = w.drc_summary_view.get_buffer()
+            text = buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False)
+            self.assertIn("EQ: the response in LAPTOP-1-speaker-drc.csv", text)
+            self.assertEqual([drc_blob.design_blob(x) for x in
+                              drc_blob.output_designs(w.drc_prop)], blobs)
+            # A new EQ design replaces the EQ of the design data
+            w.page_stack.set_visible_child_name("eq")
+            w.on_design()
+            self.assertTrue(self._wait(lambda: not w.busy and w.design is not None
+                                       and w._drc_stored_design != id(w.design)))
+            w.page_stack.set_visible_child_name("drc")
+            w.drc_prop = None
+            w.on_propose()
+            self.assertTrue(self._wait(lambda: not w.busy and w.drc_prop is not None))
+            buf = w.drc_summary_view.get_buffer()
+            self.assertIn("EQ: EQ design",
+                          buf.get_text(buf.get_start_iter(), buf.get_end_iter(), False))
             # Changed options are not exported with the old proposal
             w.drc_margin_spin.set_value(w.drc_margin_spin.get_value() + 1)
             os.remove(drc_tar)

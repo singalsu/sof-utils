@@ -333,6 +333,71 @@ def write_eq(root, base, iir_gain=0.5):
 
 
 class TestEq(unittest.TestCase):
+    def test_drc_from_drc_data(self):
+        # The settings and the EQ of the DRC design data repeat its design,
+        # the options given replace them
+        from sof_eq import drc_data
+        base = "speaker_acme_laptop_1"
+
+        def blobs(root):
+            out = []
+            for k, n in (("drc", "drc"), ("multiband_drc", "mbdrc")):
+                with open(os.path.join(root, "ipc4", k, f"{base}_{n}.bin"), "rb") as fh:
+                    out.append(fh.read())
+            return out
+
+        def run(*argv):
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(main(["drc"] + list(argv)), 0)
+            return out.getvalue()
+
+        with tempfile.TemporaryDirectory() as d:
+            csv = thd.save_result(bass_limited(), d, "x")[0]
+            out1 = os.path.join(d, "out1")
+            write_eq(out1, base, 0.5)
+            run(csv, "--out", out1, "--bands", "2", "--margin", "1.5", "--knee", "6",
+                "--no-notch")
+            data = drc_data.drc_data_path(out1, "ACME", "LAPTOP-1", "speaker")
+            first = blobs(out1)
+            settings, eq = drc_data.read_drc_settings(data)
+            self.assertEqual((settings["bands"], settings["margin_db"], settings["notch"]),
+                             (2, 1.5, False))
+            self.assertEqual(len(eq[0]), 400)
+            self.assertEqual(drc_data.read_drc_settings(csv), ({}, None))
+            # Another EQ in the tree: the design data keeps its own
+            write_eq(out1, base, 0.25)
+            out = run(data, "--out", out1)
+            self.assertIn(f"Settings     : from {data}", out)
+            self.assertIn("EQ: the response in the design data", out)
+            self.assertEqual(blobs(out1), first)
+            # Options and EQ blobs given replace the settings
+            run(data, "--out", out1, "--margin", "3", "--bands", "3")
+            settings, _eq = drc_data.read_drc_settings(data)
+            self.assertEqual((settings["bands"], settings["margin_db"], settings["knee_db"]),
+                             (3, 3.0, 6.0))
+            iir = os.path.join(out1, "ipc4", "eq_iir", f"{base}_iir.bin")
+            out = run(data, "--out", out1, "--eq-iir", iir)
+            self.assertIn(f"EQ: {iir}", out)
+            # A design without an EQ stays without it
+            out3 = os.path.join(d, "out3")
+            run(csv, "--out", out3, "--no-eq")
+            write_eq(out3, base, 0.5)
+            out = run(drc_data.drc_data_path(out3, "ACME", "LAPTOP-1", "speaker"), "--out",
+                      out3)
+            self.assertIn("EQ: none in the design data", out)
+            # Bad settings
+            with open(data, encoding="utf-8") as fh:
+                text = fh.read()
+            for old, new in (("drc notch: no ", "drc notch: maybe "),
+                             ("drc ratio: 10 ", "drc ratio: inf "),
+                             ("drc eq_loss_db: ", "drc eq_loss_db: none #")):
+                self.assertIn(old, text)
+                bad = os.path.join(d, "bad.csv")
+                with open(bad, "w", encoding="utf-8") as fh:
+                    fh.write(text.replace(old, new, 1))
+                with self.assertRaises(ValueError):
+                    drc_data.read_drc_settings(bad)
+
     def test_load_eq(self):
         from sof_eq import drc_eq
         with tempfile.TemporaryDirectory() as d:
