@@ -42,7 +42,7 @@ same as with the Octave tools.
   fitted with the Levy equation error method and Steiglitz-McBride
   iterations on a frequency warped axis, then a 63 tap minimum phase FIR
   (`--fir-length N`, GUI: FIR length, 0 for a pass-through FIR)
-  for the 400 Hz - 7 kHz residual (linear phase if the minimum phase design
+  for the 400 Hz - 12 kHz residual (linear phase if the minimum phase design
   deviates more from the target), windowed with a Kaiser window of beta 6.
   The high-pass only design without the FIR, e.g. to check the level
   setting, is a flat gain above the high-pass. The target is band limited with the
